@@ -11,6 +11,7 @@ the task, so a lost task never breaks the conversation.
 """
 
 import logging
+import time
 import uuid
 from dataclasses import dataclass, field
 
@@ -43,6 +44,35 @@ class Turn:
 def pending_actions(state) -> list[dict]:
     """The tool calls waiting for approval in a checkpoint, if any."""
     return [a for i in state.interrupts for a in (i.value or {}).get("action_requests", [])]
+
+
+# The answer goes out in chunks of about this long, not per token: the A2A task store rewrites the whole task
+# row (with the answer so far) for every chunk.
+FLUSH_SECONDS = 0.15
+FLUSH_CHARS = 400
+
+
+@dataclass
+class AnswerBuffer:
+    """Collects answer tokens and sends them as one artifact chunk every FLUSH_SECONDS or FLUSH_CHARS."""
+
+    updater: TaskUpdater
+    artifact_id: str = field(default_factory=lambda: str(uuid.uuid4()))
+    text: str = ""
+    sent: bool = False
+    last: float = field(default_factory=time.monotonic)
+
+    async def add(self, text: str) -> None:
+        self.text += text
+        if len(self.text) >= FLUSH_CHARS or time.monotonic() - self.last >= FLUSH_SECONDS:
+            await self.flush()
+
+    async def flush(self) -> None:
+        if not self.text:
+            return
+        parts = [new_text_part(self.text)]
+        await self.updater.add_artifact(parts, artifact_id=self.artifact_id, name="answer", append=self.sent)
+        self.text, self.sent, self.last = "", True, time.monotonic()
 
 
 class DeepAgentExecutor(AgentExecutor):
@@ -100,17 +130,17 @@ class DeepAgentExecutor(AgentExecutor):
     async def _stream(self, turn: Turn, thread: dict, updater: TaskUpdater) -> None:
         """Two LangGraph streams: "messages" for answer tokens, "updates" for finished steps."""
         tracker = StepTracker(self.config, turn.replay, declined=turn.declined)
-        artifact_id, first = str(uuid.uuid4()), True
+        answer = AnswerBuffer(updater)
         async for mode, data in self.agent.astream(turn.graph_input, thread, stream_mode=["messages", "updates"]):
             if mode == "messages":
                 chunk = data[0]
                 if isinstance(chunk, AIMessageChunk) and chunk.text:
-                    parts = [new_text_part(chunk.text)]
-                    await updater.add_artifact(parts, artifact_id=artifact_id, name="answer", append=not first)
-                    first = False
+                    await answer.add(chunk.text)
                 continue
             for step in tracker.steps(data):
+                await answer.flush()  # keep text and steps in the order they happened
                 await self._report(updater, step)
+        await answer.flush()
 
     async def _report(self, updater: TaskUpdater, step: Step) -> None:
         log.info("progress: %s", step.text)
