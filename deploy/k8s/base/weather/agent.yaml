@@ -1,0 +1,57 @@
+# The deep agent behind A2A. Two replicas: conversations live in the checkpointer and tasks in
+# the A2A task store (both in PostgreSQL), so an approval may land on either replica.
+apiVersion: v1
+kind: Service
+metadata:
+  name: weather-agent
+  namespace: weather
+spec:
+  selector: { app: weather-agent }
+  ports: [{ name: http, port: 8000, targetPort: 8000 }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: weather-agent
+  namespace: weather
+  labels: { app.kubernetes.io/component: agent }
+spec:
+  replicas: 2
+  selector:
+    matchLabels: { app: weather-agent }
+  template:
+    metadata:
+      labels: { app: weather-agent }
+    spec:
+      terminationGracePeriodSeconds: 60   # let running answers finish
+      containers:
+        - name: agent
+          image: weather-agent
+          command: ["python", "main.py"]
+          ports: [{ containerPort: 8000 }]
+          envFrom:
+            - configMapRef: { name: weather-agent-config }
+            - secretRef: { name: weather-agent-secrets }   # DATABASE_URL, MODEL_API_KEY
+          startupProbe:   # waits for PostgreSQL and the MCP server (up to ~2 min)
+            httpGet: { path: /healthz, port: 8000 }
+            periodSeconds: 3
+            failureThreshold: 40
+          readinessProbe:
+            httpGet: { path: /healthz, port: 8000 }
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: { path: /healthz, port: 8000 }
+            periodSeconds: 20
+          resources:
+            requests: { cpu: 100m, memory: 256Mi }
+            limits: { memory: 1Gi }
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: weather-agent
+  namespace: weather
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels: { app: weather-agent }

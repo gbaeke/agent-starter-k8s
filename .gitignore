@@ -1,0 +1,8 @@
+.venv/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+.build/
+.env
+# Machine-specific Kubernetes config with generated secrets (scripts/kind-config.sh)
+deploy/k8s/overlays/*/generated/

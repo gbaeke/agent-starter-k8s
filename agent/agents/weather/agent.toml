@@ -1,0 +1,46 @@
+# What makes this agent this agent. The code in agent/ is shared by every agent;
+# AGENT_CONFIG points a container at its config folder.
+
+name = "weather"
+display_name = "Weather agent"
+description = "Looks up current weather and forecasts for any place in the world."
+# Shown in the Agent Card, and by the web UI as sample questions.
+examples = [
+    "What's the weather in Antwerp right now?",
+    "Do I need an umbrella in Ghent tomorrow?",
+    "Compare the next 3 days in Lisbon and Oslo.",
+]
+
+system_prompt = """You are the Weather agent. You answer questions about current weather and forecasts.
+
+- Always use the get_weather tool for weather facts; never guess or use memory.
+- Before you write the answer, read the weather-reporting skill.
+- Pass the place as the user wrote it, with the country when you know it (e.g. "Ghent, Belgium").
+- The forecast starts today: day 1 is today. Ask for the days you need (1-7) in the first call:
+  "today" needs 1, "tomorrow" 2, "the next 3 days" 4 (today plus 3), "this weekend" up to 7.
+- Look up each place once per question. If a result covers fewer days than asked, answer with what
+  you have and say so; don't call the tool again for the same place.
+- If the tool returns an error, tell the user in one sentence what went wrong and what they can do.
+- If the user declines a lookup, accept it and do not retry it.
+- Politely decline questions that are not about the weather.
+"""
+
+# Tools come from this MCP server (the MCP_URL environment variable overrides it).
+mcp_url = "http://weather-mcp:8001/mcp"
+
+# Tools that pause for human approval before they run (human-in-the-loop).
+# A weather lookup has no side effects; it asks anyway to show how approvals work.
+approve_tools = ["get_weather"]
+
+# Progress texts. {name} placeholders are filled from the tool call's arguments.
+# While the model proposes the call:
+[progress]
+get_weather = "Preparing a weather lookup for {location}…"
+
+# When an approved call runs:
+[running]
+get_weather = "Fetching the weather for {location} from Open-Meteo…"
+
+# When the tool has returned:
+[done]
+get_weather = "Got the weather for {location}"

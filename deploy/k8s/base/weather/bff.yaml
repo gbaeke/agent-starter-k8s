@@ -1,0 +1,42 @@
+# Backend for frontend: serves the web UI and streams the agent's answers to it.
+apiVersion: v1
+kind: Service
+metadata:
+  name: weather-bff
+  namespace: weather
+spec:
+  selector: { app: weather-bff }
+  ports: [{ name: http, port: 8080, targetPort: 8080 }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: weather-bff
+  namespace: weather
+  labels: { app.kubernetes.io/component: bff }
+spec:
+  replicas: 2
+  selector:
+    matchLabels: { app: weather-bff }
+  template:
+    metadata:
+      labels: { app: weather-bff }
+    spec:
+      terminationGracePeriodSeconds: 60
+      containers:
+        - name: bff
+          image: weather-bff
+          command: ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8080", "--no-access-log"]
+          ports: [{ containerPort: 8080 }]
+          envFrom:
+            - configMapRef: { name: weather-bff-config }
+            - secretRef: { name: weather-bff-secrets }   # DATABASE_URL
+          readinessProbe:
+            httpGet: { path: /healthz, port: 8080 }
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: { path: /healthz, port: 8080 }
+            periodSeconds: 20
+          resources:
+            requests: { cpu: 50m, memory: 128Mi }
+            limits: { memory: 512Mi }

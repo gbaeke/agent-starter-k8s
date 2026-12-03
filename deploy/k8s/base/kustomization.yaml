@@ -1,0 +1,22 @@
+# Everything that is the same on every cluster. Overlays add the environment:
+# secrets, image registry and tags, how the model gateway is reached, how the UI is exposed.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - namespaces.yaml
+  - postgres/postgres.yaml
+  - postgres/pgbouncer.yaml
+  - postgres/db-setup.yaml
+  - weather/config.yaml
+  - weather/mcp.yaml
+  - weather/agent.yaml
+  - weather/bff.yaml
+  - weather/cleanup.yaml
+labels:
+  - pairs:
+      app.kubernetes.io/part-of: weather-agent
+patches:
+  - path: weather/hardening.yaml   # security, spreading and graceful shutdown for every Deployment
+    target: { kind: Deployment, namespace: weather }
+  - path: weather/hardening-cronjob.yaml   # the same security settings; a CronJob's pod spec sits elsewhere
+    target: { kind: CronJob, namespace: weather }

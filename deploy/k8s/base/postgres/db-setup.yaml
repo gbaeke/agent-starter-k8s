@@ -1,0 +1,61 @@
+# Creates one database and one login per service, idempotently: safe to run on every deploy,
+# and the way to add a database for a new agent (add it to DATABASES and to the secrets).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: db-setup
+  namespace: postgres
+data:
+  DATABASES: "weather_agent weather_bff"   # database = user name; password in PASSWORD_<name>
+  setup.sh: |
+    #!/bin/bash
+    set -euo pipefail
+    until pg_isready -h postgres -U postgres -q; do echo "waiting for postgres"; sleep 2; done
+    for db in $DATABASES; do
+      var="PASSWORD_${db}"
+      password="${!var:?missing $var}"
+      psql -h postgres -U postgres -v ON_ERROR_STOP=1 -q -v db="$db" -v password="$password" <<'SQL'
+    SELECT format('CREATE ROLE %I LOGIN', :'db') WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = :'db') \gexec
+    ALTER ROLE :"db" WITH LOGIN PASSWORD :'password';
+    SELECT format('CREATE DATABASE %I OWNER %I', :'db', :'db') WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = :'db') \gexec
+    REVOKE ALL ON DATABASE :"db" FROM PUBLIC;
+    GRANT CONNECT, TEMP ON DATABASE :"db" TO :"db";
+    SQL
+      echo "database $db ready"
+    done
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: db-setup
+  namespace: postgres
+spec:
+  backoffLimit: 6
+  ttlSecondsAfterFinished: 3600
+  template:
+    spec:
+      restartPolicy: OnFailure
+      securityContext: { runAsUser: 999, runAsGroup: 999, runAsNonRoot: true }
+      containers:
+        - name: setup
+          image: postgres:18
+          command: ["bash", "/scripts/setup.sh"]
+          env:
+            - name: PGPASSWORD
+              valueFrom: { secretKeyRef: { name: postgres-credentials, key: POSTGRES_PASSWORD } }
+            - name: DATABASES
+              valueFrom: { configMapKeyRef: { name: db-setup, key: DATABASES } }
+          envFrom:
+            - secretRef: { name: postgres-credentials }
+          volumeMounts:
+            - { name: scripts, mountPath: /scripts, readOnly: true }
+          resources:
+            requests: { cpu: 10m, memory: 32Mi }
+            limits: { memory: 128Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+      volumes:
+        - name: scripts
+          configMap: { name: db-setup }

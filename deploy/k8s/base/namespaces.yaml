@@ -1,0 +1,9 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: postgres   # the database server, shared by agents (one database each)
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: weather    # the weather agent, its MCP server and its BFF

@@ -1,0 +1,19 @@
+# Local kind cluster. Machine-specific parts (secrets, the host gateway's IP, image tags)
+# are written to generated/ by scripts/kind-config.sh and are not committed.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../base
+  - llm-gateway.yaml
+components:
+  - generated
+patches:
+  # The web UI on http://localhost:8346 (kind maps host 8346 to NodePort 30080).
+  - target: { kind: Service, name: weather-bff, namespace: weather }
+    patch: |
+      - op: replace
+        path: /spec/type
+        value: NodePort
+      - op: add
+        path: /spec/ports/0/nodePort
+        value: 30080

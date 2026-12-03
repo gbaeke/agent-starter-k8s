@@ -1,0 +1,26 @@
+# Applied to every Deployment in the weather namespace (see kustomization.yaml): non-root,
+# read-only root filesystem with a writable /tmp, no privilege escalation, spread over nodes,
+# and a short pause before stopping so a pod leaves its Service first (no broken calls on rollout).
+- op: add
+  path: /spec/template/spec/securityContext
+  value: { runAsNonRoot: true, runAsUser: 10001, runAsGroup: 10001, seccompProfile: { type: RuntimeDefault } }
+- op: add
+  path: /spec/template/spec/containers/0/securityContext
+  value: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: ["ALL"] } }
+- op: add
+  path: /spec/template/spec/volumes
+  value: [{ name: tmp, emptyDir: {} }]
+- op: add
+  path: /spec/template/spec/containers/0/volumeMounts
+  value: [{ name: tmp, mountPath: /tmp }]
+- op: add
+  path: /spec/template/spec/topologySpreadConstraints
+  value:
+    - maxSkew: 1
+      topologyKey: kubernetes.io/hostname
+      whenUnsatisfiable: ScheduleAnyway
+      labelSelector: { matchExpressions: [{ key: pod-template-hash, operator: Exists }] }
+      matchLabelKeys: [app]   # spread the replicas of each Deployment
+- op: add
+  path: /spec/template/spec/containers/0/lifecycle
+  value: { preStop: { sleep: { seconds: 5 } } }

@@ -1,0 +1,30 @@
+# Settings of the weather agent that are not secret. Overlays patch what differs per cluster.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: weather-agent-config
+  namespace: weather
+data:
+  AGENT_CONFIG: agents/weather
+  PUBLIC_URL: http://weather-agent.weather.svc.cluster.local:8000   # the URL in the Agent Card
+  MCP_URL: http://weather-mcp.weather.svc.cluster.local:8001/mcp
+  MODEL: openai:azure-gpt-6-luna
+  MODEL_BASE_URL: http://llm-gateway.weather.svc.cluster.local:4000/v1
+  DB_POOL_MAX: "5"
+  LOG_LEVEL: INFO
+  RETENTION_DAYS: "30"   # cleanup: delete conversations inactive this long (keep equal to the BFF's)
+  PENDING_RETENTION_DAYS: "90"   # ... or this long when an approval is waiting (keep equal too)
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: weather-bff-config
+  namespace: weather
+data:
+  AGENT_URL: http://weather-agent.weather.svc.cluster.local:8000
+  AGENT_SERVICE: weather-agent
+  COOKIE_SECURE: "false"   # set "true" once the BFF is served over HTTPS (AKS)
+  DB_POOL_MAX: "5"
+  LOG_LEVEL: INFO
+  RETENTION_DAYS: "30"   # cleanup: delete chats inactive this long (keep equal to the agent's)
+  PENDING_RETENTION_DAYS: "90"   # ... or this long when an approval is waiting (keep equal too)

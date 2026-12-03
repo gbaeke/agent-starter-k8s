@@ -1,0 +1,22 @@
+# One lint and format configuration for every package (CODING_RULES.md).
+line-length = 120
+src = [".", "agent", "bff", "mcp-weather", "cli", "libs/common/src"]
+target-version = "py313"
+
+[lint]
+select = ["E", "F", "W", "I", "B", "UP", "C90", "SIM", "RUF", "S", "PL", "BLE"]
+ignore = [
+    "S104",     # services bind 0.0.0.0 inside containers on purpose
+    "PLR2004",  # magic values in comparisons are fine in tests and tables
+    "RUF001",   # the UI texts use the ellipsis character on purpose
+]
+
+[lint.mccabe]
+max-complexity = 8
+
+[lint.pylint]
+max-args = 5
+
+[lint.per-file-ignores]
+"**/tests/**" = ["S101", "PLR0913", "S105", "S106"]
+

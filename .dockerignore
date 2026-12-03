@@ -1,0 +1,11 @@
+**/.venv
+**/__pycache__
+**/.pytest_cache
+**/.ruff_cache
+**/tests
+.git
+.build
+deploy
+scripts
+*.md
+!**/skills/**/*.md

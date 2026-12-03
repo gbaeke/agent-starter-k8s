@@ -1,0 +1,72 @@
+# Nightly retention (UTC): first the BFF's chats (it deletes each one through the agent, like a user),
+# then the agent's own pass for conversations the BFF doesn't know (CLI, other agents).
+# Run them now with `make cleanup` (or `make cleanup DRY_RUN=true`).
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: weather-bff-cleanup
+  namespace: weather
+spec:
+  schedule: "0 3 * * *"
+  timeZone: Etc/UTC
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      podFailurePolicy:          # a configuration error (exit 2) won't fix itself: fail without retrying
+        rules:
+          - action: FailJob
+            onExitCodes: { containerName: cleanup, operator: In, values: [2] }
+      activeDeadlineSeconds: 1800
+      template:
+        metadata:
+          labels: { app: weather-bff-cleanup }
+        spec:
+          restartPolicy: Never
+          containers:
+            - name: cleanup
+              image: weather-bff
+              command: ["python", "maintenance.py"]
+              envFrom:
+                - configMapRef: { name: weather-bff-config }
+                - secretRef: { name: weather-bff-secrets }
+              resources:
+                requests: { cpu: 10m, memory: 64Mi }
+                limits: { memory: 256Mi }
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: weather-agent-cleanup
+  namespace: weather
+spec:
+  schedule: "30 3 * * *"
+  timeZone: Etc/UTC
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      podFailurePolicy:          # a configuration error (exit 2) won't fix itself: fail without retrying
+        rules:
+          - action: FailJob
+            onExitCodes: { containerName: cleanup, operator: In, values: [2] }
+      activeDeadlineSeconds: 1800
+      template:
+        metadata:
+          labels: { app: weather-agent-cleanup }
+        spec:
+          restartPolicy: Never
+          containers:
+            - name: cleanup
+              image: weather-agent
+              command: ["python", "maintenance.py"]
+              envFrom:
+                - configMapRef: { name: weather-agent-config }
+                - secretRef: { name: weather-agent-secrets }
+              resources:
+                requests: { cpu: 10m, memory: 128Mi }
+                limits: { memory: 512Mi }
