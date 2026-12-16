@@ -118,6 +118,12 @@ async def index() -> FileResponse:
     return FileResponse(STATIC / "index.html")
 
 
+@app.get("/how", include_in_schema=False)
+async def how_it_works() -> FileResponse:
+    """The second page: how the agent, its services and its databases work together."""
+    return FileResponse(STATIC / "how.html")
+
+
 @app.get("/healthz", include_in_schema=False)
 async def healthz() -> dict:
     return {"status": "ok"}

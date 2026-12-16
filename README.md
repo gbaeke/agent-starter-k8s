@@ -6,7 +6,7 @@ streams what the agent is doing. Runs on **kind** today; built to move to **AKS*
 
 ```
 browser ──HTTP+SSE──▶ weather-bff ──A2A (JSON-RPC + SSE)──▶ weather-agent ×2 ──MCP (HTTP)──▶ weather-mcp ×2 ──▶ Open-Meteo
-                         │                                   │        └──Responses API──▶ llm-gateway ──▶ agent gateway :4000 (host)
+                         │                                   │        └──Responses API (HTTPS)──▶ Foundry: gpt-6-luna (Azure)
                          └────────────── PgBouncer :6432 ────┘
                                  namespace postgres: PostgreSQL 18 (db weather_agent, db weather_bff)
 ```
@@ -14,6 +14,7 @@ browser ──HTTP+SSE──▶ weather-bff ──A2A (JSON-RPC + SSE)──▶ 
 | Component | Folder | What it does | State |
 |---|---|---|---|
 | Web UI | `bff/static/index.html` | chats, streamed Markdown, a step list (thinking, skill, tool call + args, tool result), approval cards | none |
+| How it works | `bff/static/how.html` (`/how`) | a second page with diagrams: components, one turn, task states, where state lives, cleanup | none |
 | BFF | `bff/` | serves the UI, maps a chat to an A2A `contextId`, turns A2A events into UI events, scopes chats to their owner | `weather_bff`: chats (with owner), messages, steps, approvals |
 | A2A wrapper | `agent/main.py`, `agent/executor.py` | Agent Card, JSON-RPC, progress as `WORKING` updates, approvals as `input-required` | `weather_agent`: `a2a_tasks` |
 | Deep agent | `agent/agent.py`, `agent/agents/weather/` | model, system prompt, skill, MCP tools, approval for `get_weather`, checkpointer | `weather_agent`: LangGraph checkpoints |
@@ -22,6 +23,26 @@ browser ──HTTP+SSE──▶ weather-bff ──A2A (JSON-RPC + SSE)──▶ 
 | CLI | `cli/` | `chat.py`, `smoke.py`, `stress.py` against any A2A agent | — |
 
 Nothing lives in a process: any agent replica serves any turn, and an approval may land on the other replica.
+
+## Why the BFF keeps its own copy of the chat
+
+The messages are in two places: the agent's checkpoints (what the model sees) and the BFF's `chat_messages` (what
+the user sees). Storing only the `contextId` in the BFF and reading the chat back from the checkpoints would save
+the copy, but:
+
+- **The BFF only knows the agent through A2A.** Checkpoints are LangGraph's internal state in the agent's own
+  database: serialized blobs, with `messages` in a `DeltaChannel` that only LangGraph can rebuild. Reading them
+  would tie the BFF to the agent's database, framework version and state layout; over A2A it works in front of any
+  agent.
+- **The chat is not the model's conversation.** The chat has step lines, approval cards with their decision, errors
+  for people, a title and an owner. The checkpoints have the system prompt, skill file reads, raw tool output,
+  planning calls and interrupts. One can't be derived from the other without rebuilding the UI on every load.
+- **The model's view may change.** If the agent ever summarizes or trims its history, the checkpoints no longer
+  show what the user saw; the BFF's copy does.
+
+The cost is a second copy of the text and two places to delete from. Deleting a chat (by a user or the nightly
+job) therefore goes through the agent's `DELETE /threads/{id}` first, then removes the BFF's rows; see
+[Cleanup](#cleanup-retention).
 
 ## Whose chats
 
@@ -41,13 +62,15 @@ itself has no notion of owners: it trusts the BFF and is only reachable inside t
 
 ## Quick start (kind)
 
-Prerequisites: Docker, kind, kubectl, uv, and the agent gateway on the host at port 4000 with `azure-gpt-6-luna`
-(`curl -s localhost:4000/v1/models`).
+Prerequisites: Docker, kind, kubectl, uv, and the Azure CLI signed in (`az login`) to a subscription where you
+may create a resource group.
 
 ```sh
+make azure-up  # once: Foundry account + project + gpt-6-luna, Application Insights (see Azure resources)
+make foundry-register   # once: the agent as an external agent in the Foundry project (see Observability)
 make up        # kind cluster "weather" + build images + load into kind + deploy
 make smoke     # end to end in the cluster: approval, tool call, memory; turns per replica
-open http://localhost:8346
+open http://localhost:8346      # the chat; http://localhost:8346/how explains how it all works
 ```
 
 | Command | Does |
@@ -79,6 +102,79 @@ no new message (409). When a BFF pod stops, it lets running turns finish for up 
 
 Parallel calls ("compare Lisbon and Oslo") are approved or rejected together. A rejection or a tool error
 ("I couldn't find a place called …") reaches the model, which explains it to the user.
+
+## Observability (OpenTelemetry → Application Insights → Foundry)
+
+The agent sends traces, logs and metrics to the Application Insights resource connected to the Foundry project.
+The project shows them per agent, because the agent is registered there as an **external agent**: Foundry keeps
+only a record and matches traces to it on `gen_ai.agent.id`. It doesn't host, proxy or call the agent, so this
+works from kind as well as from AKS: the pods only send telemetry out.
+
+**In code**, one call at startup in each service, before its web app and HTTP clients exist:
+`common.telemetry.setup_telemetry()` (`libs/common`, extra `common[telemetry]`), which calls
+`use_microsoft_opentelemetry(...)` from the Microsoft OpenTelemetry distro. It instruments FastAPI (incoming) and
+httpx (outgoing, with the W3C `traceparent` header), so **one chat turn is one trace across all three services**.
+On top of that:
+- **agent** (`agent/telemetry.py`): the distro's LangChain instrumentation, which hooks into LangChain's
+  callbacks (LangGraph and Deep Agents need no changes) and writes spans by the OpenTelemetry semantic
+  conventions for generative AI. The agent's app is plain Starlette (a2a-sdk), which the distro doesn't
+  instrument, so `main.py` adds OpenTelemetry's ASGI middleware: incoming A2A requests join the BFF's trace.
+- **MCP server**: nothing extra. FastMCP opens a span per request and takes the caller's trace from the MCP
+  request's `_meta`, where the MCP client in the agent puts it.
+
+```
+POST /api/chats/{id}/messages               weather-bff     the browser's request
+├─ GET /.well-known/agent-card.json         weather-bff → weather-agent
+└─ POST /                                   weather-bff → weather-agent (A2A, streamed)
+   └─ invoke_agent weather                  weather-agent   gen_ai.agent.id = weather-agent,
+      │                                                     gen_ai.agent.version = image tag,
+      │                                                     gen_ai.conversation.id = A2A contextId
+      ├─ execute_tool get_weather                           arguments and result (content recording)
+      │  └─ MCP send tools/call → POST /mcp
+      │     └─ tools/call get_weather       weather-mcp
+      │        ├─ GET /v1/search            weather-mcp → Open-Meteo geocoding
+      │        └─ GET /v1/forecast          weather-mcp → Open-Meteo forecast
+      └─ chat gpt-6-luna                                    prompt, response, tokens (content recording)
+         └─ POST /openai/v1/responses       weather-agent → Foundry
+```
+
+**A conversation is several traces.** A trace covers one request, so every message is its own trace, and a turn
+that waits for approval is two: one that ends at the approval (question → model → skill → model) and one for the
+approved half (tool call → model writes the answer). The agent really stops in between, for seconds or days, so a
+trace that stayed open would be misleading. What ties them together is `gen_ai.conversation.id`, the A2A
+`contextId`: search for it in the Foundry trace list, or group on it in Application Insights. In Foundry's list
+you can tell the halves apart by their tokens: the half that stops at the approval has two model calls (in this
+setup about 5,700 tokens in), the approved half one.
+
+| Setting | Where | Value | Why |
+|---|---|---|---|
+| `APPLICATIONINSIGHTS_CONNECTION_STRING` | Secret `weather-telemetry` | from `make azure-up` | where telemetry goes; without it, telemetry is off |
+| `OTEL_TRACES_SAMPLER` / `_ARG` | ConfigMap `weather-telemetry` | `microsoft.fixed_percentage` / `1.0` | keep every trace (the default keeps up to 5 per second), so evaluations see every turn; parent-based, so a trace is kept whole |
+| `OTEL_PYTHON_EXCLUDED_URLS` | ConfigMap `weather-telemetry` | `healthz,AzMonSDKDynamicConfiguration` | no spans for probes, nor for the exporter fetching its own settings |
+| `OTEL_INSTRUMENTATION_A2A_SDK_ENABLED` | ConfigMap `weather-telemetry` | `false` | a2a-sdk's own spans, one per event-queue step, are noise |
+| `OTEL_EXPERIMENTAL_RESOURCE_DETECTORS` | ConfigMap `weather-telemetry` | `otel` | skip probing for an Azure VM or App Service |
+| `TELEMETRY_RECORD_CONTENT` | ConfigMap `weather-agent-config` | `true` | prompts, answers, tool arguments and results in the traces. On for this demo; it puts user text in Application Insights, so decide deliberately in production |
+
+Details that matter:
+- **Agent id and name.** `gen_ai.agent.id` is `<config name>-agent` (`weather-agent`), and must equal the name
+  used in `make foundry-register`. Foundry agent names allow letters, digits and hyphens only.
+- **Conversation id.** The distro reads LangGraph's `thread_id`, which is the A2A `contextId`, so all turns of a
+  chat share one `gen_ai.conversation.id`. That is what a conversation-level evaluation groups on.
+- **No duplicate model spans.** The distro switches off its OpenAI SDK instrumentation when LangChain is present.
+- **No span per streamed chunk.** The agent's ASGI middleware leaves out `send`/`receive` spans.
+- **Services and pods** appear as `cloud_RoleName` (`weather-bff`, `weather-agent`, `weather-mcp`) and
+  `cloud_RoleInstance` (the pod name); Application Insights' **Application map** draws them from the traces.
+- **No local retry buffer.** The exporter refuses a buffer folder under a world-writable directory without the
+  sticky bit, which an `emptyDir` on `/tmp` is; the buffer would be lost with the pod anyway, so it is off.
+- **The exporter's own logging** (`azure.core…http_logging_policy`, `azure.monitor.opentelemetry.exporter`) is
+  set to WARNING: at INFO, every upload is a log line, which is exported again.
+- **Not traced:** database queries (psycopg 3 and asyncpg aren't in the distro's automatic list; the checkpointer
+  writes several times per turn) and the browser (the trace starts at the BFF).
+
+**Where to look** (data takes 2–5 minutes to arrive): the agent's view in the Foundry portal → project
+`proj-weather` → **Build → Agents → weather-agent → Traces**; the end-to-end view in Application Insights →
+**Transaction search** → a `POST /api/chats/{chat_id}/messages` request; the services in **Application map**;
+queries in **Logs** (`requests` and `dependencies` for spans, `traces` for logs).
 
 ## Errors, bounds, rules
 
@@ -136,13 +232,26 @@ deploy/k8s/base/                    the same on every cluster
   postgres/                         PostgreSQL StatefulSet, PgBouncer, db-setup Job (idempotent: db + login per service)
   weather/                          ConfigMaps, MCP, agent (2 replicas, PDB), BFF, cleanup CronJobs;
                                     hardening*.yaml for every Deployment and CronJob
-deploy/k8s/overlays/kind/           BFF as NodePort, llm-gateway Service -> host
-  generated/                        written by scripts/kind-config.sh, git-ignored: secrets, gateway IP, image tags
+deploy/k8s/overlays/kind/           BFF as NodePort
+  generated/                        written by scripts/kind-config.sh, git-ignored: secrets, model endpoint, image tags
 ```
 
-The agent gateway runs on the host. From kind, it is reached through a `llm-gateway` Service without a selector,
-plus an EndpointSlice pointing at the kind network's gateway IP (usually `172.18.0.1`). The gateway has to listen
-on all interfaces, not only on 127.0.0.1.
+## Azure resources
+
+`make azure-up` deploys `infra/main.bicep` into resource group `rg-agent-starter-k8s` (Sweden Central; override with
+`AZURE_RG=` and `AZURE_LOCATION=`) and writes the endpoints and keys to `infra/generated.env` (git-ignored), which
+`scripts/kind-config.sh` reads. Run it again at any time: it only applies what changed.
+
+| Resource | What for |
+|---|---|
+| Foundry account (`AIServices`) with deployment `gpt-6-luna` (GlobalStandard, 50K tokens/min) | the agent's model, through the OpenAI-compatible v1 endpoint `https://<account>.openai.azure.com/openai/v1/` and the Responses API (`store=false`) |
+| Foundry project `proj-weather` | where the agent is registered as an external agent, and where traces and evaluations are shown |
+| Application Insights on a Log Analytics workspace, connected to the project | the agent's OpenTelemetry traces |
+| Foundry User role for you on the account | use the project in the portal and from the SDK |
+
+On kind there is no Azure identity, so the agent uses the account's API key (`MODEL_API_KEY` in the agent's
+Secret). On AKS this becomes workload identity, and local auth can be turned off. `make azure-down` deletes the
+resource group (it asks first).
 
 ## Moving to AKS (not done yet)
 
@@ -151,7 +260,7 @@ Add `deploy/k8s/overlays/aks/` with the same base and:
 - PostgreSQL: Azure Database for PostgreSQL Flexible Server with its built-in PgBouncer (port 6432). Drop
   `base/postgres` from that overlay and run the `db-setup` Job against the server;
 - secrets from Key Vault (CSI driver or External Secrets) instead of `generated/`, and workload identity;
-- `MODEL_BASE_URL` pointing at the gateway in Azure (or Azure OpenAI);
+- the model through workload identity instead of the API key;
 - the BFF behind an Ingress or Gateway API with TLS and sign-in.
 
 ## Adding another agent
@@ -165,4 +274,4 @@ Add `deploy/k8s/overlays/aks/` with the same base and:
 
 ## Not done yet
 
-Sign-in (chats are per browser for now, see *Whose chats*), NetworkPolicies, and tracing/metrics.
+Sign-in (chats are per browser for now, see *Whose chats*), NetworkPolicies, and database spans in the traces.

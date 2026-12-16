@@ -50,6 +50,8 @@
   header.top { display: flex; align-items: center; gap: 10px; padding: 12px 20px; border-bottom: 1px solid var(--line); background: var(--panel); }
   header.top h1 { font-size: 15px; font-weight: 600; margin: 0; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   header.top .meta { font: 500 12px var(--mono); color: var(--quiet); }
+  header.top .how { font-size: 13px; color: var(--ink); text-decoration: none; border: 1px solid var(--line); border-radius: 8px; padding: 5px 10px; white-space: nowrap; }
+  header.top .how:hover { border-color: var(--accent); color: var(--accent); }
   #menu { display: none; border: 1px solid var(--line); background: var(--panel); color: var(--ink); border-radius: 8px; padding: 4px 9px; cursor: pointer; }
   #messages { flex: 1; overflow: auto; padding: 28px 20px 12px; scroll-behavior: smooth; }
   .thread { max-width: 760px; margin: 0 auto; display: flex; flex-direction: column; gap: 18px; }
@@ -129,7 +131,7 @@
     .row.user .bubble { max-width: 88%; }
   }
 
-  /* What the agent is doing: one line per step, collapsed once the answer is there */
+  /* What the agent is doing: one line per step, collapsed (the summary shows the current step) */
   .steps { margin: 0 0 8px; font-size: 13px; color: var(--quiet); }
   .steps summary { cursor: pointer; list-style: none; display: inline-flex; align-items: center; gap: 8px; padding: 2px 0; }
   .steps summary::-webkit-details-marker { display: none; }
@@ -157,6 +159,7 @@
     <button id="menu" type="button" aria-label="Show chats">☰</button>
     <h1 id="title">New chat</h1>
     <span class="meta" id="meta"></span>
+    <a class="how" href="/how">How it works</a>
   </header>
   <div id="messages"><div class="thread" id="thread"></div></div>
   <form class="composer" id="composer">
@@ -245,9 +248,10 @@ function stepItem(text, step = {}) {
   return li;
 }
 
-// An agent answer: a step list (open while working) above the Markdown answer.
+// An agent answer: a step list above the Markdown answer. The list starts closed: while working,
+// the summary line with the spinner shows the current step, and the full list is one click away.
 function agentBubble(steps = [], answer = "", working = false) {
-  const bubble = addRow("agent", `<details class="steps"${working ? " open" : ""}><summary></summary><ol></ol></details>
+  const bubble = addRow("agent", `<details class="steps"><summary></summary><ol></ol></details>
     <div class="answer md">${md(answer)}</div>`);
   const view = {
     bubble, count: 0, ol: bubble.querySelector("ol"), details: bubble.querySelector("details"),

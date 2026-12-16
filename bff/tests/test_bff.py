@@ -83,3 +83,9 @@ def test_known_owner_cookie_is_kept(client):
 @pytest.mark.parametrize("value", ["", "not-a-uuid", "' OR 1=1 --"])
 def test_invalid_owner_cookie_is_replaced(value):
     assert owner_from_cookie(value) is None
+
+
+def test_how_it_works_page_is_served(client):
+    response = client.get("/how")
+    assert response.status_code == 200
+    assert "How it works" in response.text
