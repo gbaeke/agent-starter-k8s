@@ -274,4 +274,5 @@ Add `deploy/k8s/overlays/aks/` with the same base and:
 
 ## Not done yet
 
-Sign-in (chats are per browser for now, see *Whose chats*), NetworkPolicies, and database spans in the traces.
+See [docs/TODO.md](docs/TODO.md): authentication on the A2A endpoint, sign-in, a second agent over A2A, evaluation
+in Foundry, AKS, NetworkPolicies and a few observability items.
