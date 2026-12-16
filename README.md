@@ -274,5 +274,6 @@ Add `deploy/k8s/overlays/aks/` with the same base and:
 
 ## Not done yet
 
-See [docs/TODO.md](docs/TODO.md): authentication on the A2A endpoint, sign-in, a second agent over A2A, evaluation
-in Foundry, AKS, NetworkPolicies and a few observability items.
+See [docs/TODO.md](docs/TODO.md): a second agent over A2A, evaluation in Foundry, AKS, NetworkPolicies and a few
+observability items. Authentication and authorization are out of scope for this example; the approach is in
+[docs/AUTH.md](docs/AUTH.md).
