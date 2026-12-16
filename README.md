@@ -24,6 +24,9 @@ browser ──HTTP+SSE──▶ weather-bff ──A2A (JSON-RPC + SSE)──▶ 
 
 Nothing lives in a process: any agent replica serves any turn, and an approval may land on the other replica.
 
+**New here?** Read the explainer doc first: [Agent sample on Kubernetes](https://claude.ai/artifact/GriWSTQnAaeCHvazEarGbY).
+It walks through the agent, A2A, the checkpointer, the client, MCP and tool calls in plain English, with diagrams.
+
 ## Why the BFF keeps its own copy of the chat
 
 The messages are in two places: the agent's checkpoints (what the model sees) and the BFF's `chat_messages` (what
