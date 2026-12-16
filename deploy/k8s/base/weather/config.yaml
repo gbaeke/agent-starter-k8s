@@ -8,8 +8,8 @@ data:
   AGENT_CONFIG: agents/weather
   PUBLIC_URL: http://weather-agent.weather.svc.cluster.local:8000   # the URL in the Agent Card
   MCP_URL: http://weather-mcp.weather.svc.cluster.local:8001/mcp
-  MODEL: openai:azure-gpt-6-luna
-  MODEL_BASE_URL: http://llm-gateway.weather.svc.cluster.local:4000/v1
+  MODEL: openai:gpt-6-luna   # provider:deployment name
+  MODEL_BASE_URL: ""         # the overlay sets it: the Foundry account's OpenAI v1 endpoint
   DB_POOL_MAX: "5"
   LOG_LEVEL: INFO
   RETENTION_DAYS: "30"   # cleanup: delete conversations inactive this long (keep equal to the BFF's)

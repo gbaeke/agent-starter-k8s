@@ -6,3 +6,5 @@ __pycache__/
 .env
 # Machine-specific Kubernetes config with generated secrets (scripts/kind-config.sh)
 deploy/k8s/overlays/*/generated/
+# Azure settings with secrets (scripts/azure-up.sh)
+infra/generated.env

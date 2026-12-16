@@ -60,9 +60,9 @@ class Settings:
             db_pool_max=env_int("DB_POOL_MAX", 5, lo=1, hi=50),
             mcp_url=env_url("MCP_URL") if env_str("MCP_URL", "-") != "-" else None,
             model=ModelSettings(
-                model=env_str("MODEL", "openai:azure-gpt-6-luna"),
-                base_url=env_url("MODEL_BASE_URL", "http://localhost:4000/v1"),
-                api_key=env_str("MODEL_API_KEY", "not-needed"),  # the gateway holds the real key
+                model=env_str("MODEL"),  # provider:deployment, e.g. openai:gpt-6-luna
+                base_url=env_url("MODEL_BASE_URL", schemes=("https",)),  # https://<account>.openai.azure.com/openai/v1/
+                api_key=env_str("MODEL_API_KEY"),
             ),
         )
 

@@ -1,12 +1,16 @@
 # Build, run and test the weather agent on kind; build and push for ACR later.
 #
+#   make azure-up                 Foundry account + project + model, Application Insights (infra/main.bicep)
 #   make check                    lint, types, tests
 #   make up                       kind cluster + build + load + deploy (the whole loop)
 #   make smoke                    end-to-end test inside the cluster
 #   make cleanup [DRY_RUN=true] [RETENTION_DAYS=n] [PENDING_RETENTION_DAYS=n]   run the nightly cleanup now
 #   make push REGISTRY=myacr.azurecr.io   push clean, tagged images to ACR
+#   make azure-down               delete the Azure resource group (asks first)
 
 CLUSTER  ?= weather
+AZURE_RG ?= rg-agent-starter-k8s
+AZURE_LOCATION ?= swedencentral
 REGISTRY ?= local
 # Computed once per make run, so build, load and deploy always agree on the tag.
 ifndef VERSION
@@ -23,10 +27,20 @@ DEPLOYED_CLI = $(shell $(KUBECTL) get deploy weather-agent -n weather \
   -o jsonpath='{.spec.template.spec.containers[0].image}' 2>/dev/null | sed 's|/weather-agent:|/weather-cli:|')
 IMAGES   := $(foreach s,$(SERVICES),$(REGISTRY)/$(word 2,$(subst :, ,$(s))):$(VERSION))
 
-.PHONY: help check version build kind-up kind-load deploy up require-deploy cleanup smoke stress chat logs status push kind-down
+.PHONY: help azure-up azure-down check version build kind-up kind-load deploy up require-deploy cleanup smoke stress chat logs status push kind-down
 
 help:
 	@grep -E '^#   make' Makefile | sed 's/^#   //'
+
+azure-up:
+	scripts/azure-up.sh $(AZURE_RG) $(AZURE_LOCATION)
+
+azure-down:
+	@read -p "Delete resource group $(AZURE_RG) and everything in it? [y/N] " ok && [ "$$ok" = y ]
+	az group delete --name $(AZURE_RG) --yes --no-wait
+	rm -f infra/generated.env
+	@echo "Deleting $(AZURE_RG) in the background. The Foundry account stays soft-deleted for a while;" \
+	  "purge it with az cognitiveservices account purge to reuse its name."
 
 check:
 	scripts/check.sh
