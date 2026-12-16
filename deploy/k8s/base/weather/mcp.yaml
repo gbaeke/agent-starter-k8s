@@ -29,6 +29,9 @@ spec:
           ports: [{ containerPort: 8001 }]
           env:
             - { name: PORT, value: "8001" }
+          envFrom:
+            - configMapRef: { name: weather-telemetry }
+            - secretRef: { name: weather-telemetry }     # APPLICATIONINSIGHTS_CONNECTION_STRING
           readinessProbe:
             httpGet: { path: /healthz, port: 8001 }
             periodSeconds: 5

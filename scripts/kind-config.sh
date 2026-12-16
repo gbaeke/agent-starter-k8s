@@ -30,6 +30,7 @@ printf '"postgres" "%s"\n"weather_agent" "%s"\n"weather_bff" "%s"\n' \
 printf 'DATABASE_URL=postgresql://weather_agent:%s@%s/weather_agent\nMODEL_API_KEY=%s\n' \
   "$PASSWORD_weather_agent" "$PGB" "$MODEL_API_KEY" > "$OUT/weather-agent.env"
 printf 'DATABASE_URL=postgresql://weather_bff:%s@%s/weather_bff\n' "$PASSWORD_weather_bff" "$PGB" > "$OUT/weather-bff.env"
+printf 'APPLICATIONINSIGHTS_CONNECTION_STRING=%s\n' "$APPLICATIONINSIGHTS_CONNECTION_STRING" > "$OUT/telemetry.env"
 
 # Not secret, but specific to this Azure deployment: patched into the agent's ConfigMap.
 cat > "$OUT/model.yaml" <<YAML
@@ -53,6 +54,7 @@ secretGenerator:
   - { name: pgbouncer-userlist, namespace: postgres, files: [userlist.txt] }
   - { name: weather-agent-secrets, namespace: weather, envs: [weather-agent.env] }
   - { name: weather-bff-secrets, namespace: weather, envs: [weather-bff.env] }
+  - { name: weather-telemetry, namespace: weather, envs: [telemetry.env] }
 images:
 $(image weather-agent)
 $(image weather-mcp)

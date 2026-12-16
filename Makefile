@@ -1,6 +1,7 @@
 # Build, run and test the weather agent on kind; build and push for ACR later.
 #
 #   make azure-up                 Foundry account + project + model, Application Insights (infra/main.bicep)
+#   make foundry-register         register the agent in the Foundry project as an external agent (traces)
 #   make check                    lint, types, tests
 #   make up                       kind cluster + build + load + deploy (the whole loop)
 #   make smoke                    end-to-end test inside the cluster
@@ -27,7 +28,7 @@ DEPLOYED_CLI = $(shell $(KUBECTL) get deploy weather-agent -n weather \
   -o jsonpath='{.spec.template.spec.containers[0].image}' 2>/dev/null | sed 's|/weather-agent:|/weather-cli:|')
 IMAGES   := $(foreach s,$(SERVICES),$(REGISTRY)/$(word 2,$(subst :, ,$(s))):$(VERSION))
 
-.PHONY: help azure-up azure-down check version build kind-up kind-load deploy up require-deploy cleanup smoke stress chat logs status push kind-down
+.PHONY: help azure-up azure-down foundry-register check version build kind-up kind-load deploy up require-deploy cleanup smoke stress chat logs status push kind-down
 
 help:
 	@grep -E '^#   make' Makefile | sed 's/^#   //'
@@ -41,6 +42,12 @@ azure-down:
 	rm -f infra/generated.env
 	@echo "Deleting $(AZURE_RG) in the background. The Foundry account stays soft-deleted for a while;" \
 	  "purge it with az cognitiveservices account purge to reuse its name."
+
+# Foundry matches traces to the agent on gen_ai.agent.id, which the agent sets to "<config name>-agent".
+foundry-register:
+	@[ -f infra/generated.env ] || { echo "Run make azure-up first."; exit 1; }
+	set -a && . infra/generated.env && set +a && uv run --quiet scripts/foundry-register.py weather-agent \
+	  "Looks up current weather and forecasts for any place in the world. Runs on Kubernetes, served over A2A."
 
 check:
 	scripts/check.sh

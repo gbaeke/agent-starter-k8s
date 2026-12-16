@@ -12,6 +12,9 @@ data:
   MODEL_BASE_URL: ""         # the overlay sets it: the Foundry account's OpenAI v1 endpoint
   DB_POOL_MAX: "5"
   LOG_LEVEL: INFO
+  # Prompts, answers, tool arguments and results in the traces (see weather-telemetry for the rest):
+  # on for this demo; it puts what users type into Application Insights, so think twice in production.
+  TELEMETRY_RECORD_CONTENT: "true"
   RETENTION_DAYS: "30"   # cleanup: delete conversations inactive this long (keep equal to the BFF's)
   PENDING_RETENTION_DAYS: "90"   # ... or this long when an approval is waiting (keep equal too)
 ---
@@ -28,3 +31,18 @@ data:
   LOG_LEVEL: INFO
   RETENTION_DAYS: "30"   # cleanup: delete chats inactive this long (keep equal to the agent's)
   PENDING_RETENTION_DAYS: "90"   # ... or this long when an approval is waiting (keep equal too)
+---
+# OpenTelemetry settings shared by the BFF, the agent and the MCP server; the connection string is in the
+# weather-telemetry Secret (generated). Without it, a service sends no telemetry.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: weather-telemetry
+  namespace: weather
+data:
+  OTEL_TRACES_SAMPLER: microsoft.fixed_percentage   # keep every trace (the default keeps up to 5 per second), so
+  OTEL_TRACES_SAMPLER_ARG: "1.0"                    # evaluations see every turn; parent-based: whole traces or none
+  # No spans for Kubernetes probes, nor for the exporter fetching its own settings from Azure (hourly).
+  OTEL_PYTHON_EXCLUDED_URLS: healthz,AzMonSDKDynamicConfiguration
+  OTEL_INSTRUMENTATION_A2A_SDK_ENABLED: "false"     # a2a-sdk's own spans: one per event-queue step, only noise
+  OTEL_EXPERIMENTAL_RESOURCE_DETECTORS: otel        # skip the Azure VM / App Service probes; not on Azure here

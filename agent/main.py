@@ -18,7 +18,9 @@ from a2a.server.request_handlers import DefaultRequestHandler
 from a2a.server.routes import create_agent_card_routes, create_jsonrpc_routes
 from a2a.server.tasks import DatabaseTaskStore
 from a2a.types import AgentCapabilities, AgentCard, AgentInterface, AgentSkill
+from opentelemetry.instrumentation.asgi import OpenTelemetryMiddleware
 from starlette.applications import Starlette
+from starlette.middleware import Middleware
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
@@ -29,8 +31,10 @@ from agent import AgentConfig, ModelSettings, build_agent
 from common.errors import as_app_error
 from common.logs import setup_logging
 from common.settings import env_int, env_str, env_url, load_settings
+from common.telemetry import TelemetrySettings
 from common.validation import parse_uuid
 from executor import DeepAgentExecutor
+from telemetry import AgentIdentity, setup_agent_telemetry
 
 log = setup_logging("weather-agent")
 # a2a-sdk redefines its TaskModel when a custom table name is used; harmless.
@@ -124,6 +128,10 @@ def build_app(handler: DefaultRequestHandler, card: AgentCard, stores: threads.S
             Route("/healthz", healthz, methods=["GET"]),
         ],
         exception_handlers={Exception: error_response},
+        # Incoming requests join the caller's trace (W3C traceparent), so the turn's spans sit under the BFF's
+        # call. A no-op when telemetry is off. Probes are left out (OTEL_PYTHON_EXCLUDED_URLS), and so are the
+        # ASGI send/receive spans: a streamed answer would get one per chunk.
+        middleware=[Middleware(OpenTelemetryMiddleware, exclude_spans=["send", "receive"])],
     )
 
 
@@ -132,6 +140,10 @@ async def main() -> None:
     config = AgentConfig.load(settings.agent_config, settings.mcp_url)
     log.info("starting agent=%s version=%s mcp=%s model=%s", config.name, settings.version, config.mcp_url,
              settings.model.model)  # fmt: skip
+    # Before the agent is built, so its model and MCP clients are instrumented. The id is what Foundry matches
+    # traces on (make foundry-register); the name is the graph's own name, which Deep Agents puts in the spans.
+    identity = AgentIdentity(f"{config.name}-agent", config.name, config.description, settings.version)
+    setup_agent_telemetry(load_settings(TelemetrySettings.from_env), identity)
     async with threads.open_stores(settings.database_url, settings.db_pool_max) as stores:
         agent = await build_with_retry(config, settings, stores.checkpointer)
         card = agent_card(config, settings)

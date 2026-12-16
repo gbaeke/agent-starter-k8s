@@ -32,6 +32,8 @@ spec:
           envFrom:
             - configMapRef: { name: weather-agent-config }
             - secretRef: { name: weather-agent-secrets }   # DATABASE_URL, MODEL_API_KEY
+            - configMapRef: { name: weather-telemetry }
+            - secretRef: { name: weather-telemetry }     # APPLICATIONINSIGHTS_CONNECTION_STRING
           startupProbe:   # waits for PostgreSQL and the MCP server (up to ~2 min)
             httpGet: { path: /healthz, port: 8000 }
             periodSeconds: 3

@@ -21,6 +21,7 @@ from common import a2a_client
 from common.errors import AppError, InvalidInput, as_app_error
 from common.logs import setup_logging
 from common.settings import env_int, env_str, env_url, load_settings
+from common.telemetry import TelemetrySettings, setup_telemetry
 from common.validation import MAX_MESSAGE_CHARS, clean_text
 from identity import OwnerCookie, owner_of
 from store import Store, open_store
@@ -50,6 +51,9 @@ class Settings:
 
 
 SETTINGS = load_settings(Settings.from_env)
+# Before the app is created: FastAPI and httpx are instrumented, so each request is a span and the call to the
+# agent carries the trace on (traceparent).
+setup_telemetry("weather-bff", env_str("APP_VERSION", "dev"), load_settings(TelemetrySettings.from_env))
 
 
 @asynccontextmanager

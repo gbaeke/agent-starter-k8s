@@ -9,7 +9,7 @@ $RUFF check .
 $RUFF format --check .
 for pkg in "${PACKAGES[@]}"; do
   echo "== $pkg"
-  extra=(); [ "$pkg" = libs/common ] && extra=(--extra a2a)
+  extra=(); [ "$pkg" = libs/common ] && extra=(--extra a2a --extra telemetry)
   (cd "$pkg" && uv sync -q --frozen "${extra[@]}" && uv run -q --frozen "${extra[@]}" pyright . \
     && { [ ! -d tests ] || uv run -q --frozen "${extra[@]}" pytest -q -p no:cacheprovider; })
 done

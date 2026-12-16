@@ -19,7 +19,8 @@ from starlette.responses import JSONResponse
 import weather
 from common.errors import as_app_error
 from common.logs import setup_logging
-from common.settings import env_int, load_settings
+from common.settings import env_int, env_str, load_settings
+from common.telemetry import TelemetrySettings, setup_telemetry
 
 log = setup_logging("weather-mcp")
 
@@ -64,6 +65,9 @@ def build_server(http: httpx.AsyncClient) -> FastMCP:
 
 def main() -> None:
     port = load_settings(lambda: env_int("PORT", 8001, lo=1, hi=65535))
+    # Before the HTTP client exists, so calls to Open-Meteo are traced. FastMCP opens a span per request and
+    # takes the caller's trace from the MCP request's _meta, so tool calls join the agent's trace.
+    setup_telemetry("weather-mcp", env_str("APP_VERSION", "dev"), load_settings(TelemetrySettings.from_env))
     http = httpx.AsyncClient(headers={"User-Agent": "weather-mcp/0.1"}, timeout=weather.TIMEOUT)
     try:
         build_server(http).run(transport="http", host="0.0.0.0", port=port, stateless_http=True)

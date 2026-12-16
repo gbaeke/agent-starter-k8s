@@ -3,7 +3,11 @@
 import logging
 import os
 
-_NOISY = ("httpx", "httpx2", "httpcore", "httpcore2", "mcp.client", "sse_starlette")
+_NOISY = (
+    "httpx", "httpx2", "httpcore", "httpcore2", "mcp.client", "sse_starlette",
+    # The Azure Monitor exporter logs every upload at INFO; exported as logs, that feeds on itself.
+    "azure.core.pipeline.policies.http_logging_policy", "azure.monitor.opentelemetry.exporter",
+)  # fmt: skip
 
 
 def setup_logging(service: str) -> logging.Logger:
