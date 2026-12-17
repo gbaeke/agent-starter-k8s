@@ -28,11 +28,11 @@ the same value always gets the same hash) and `block` (fail the run).
 ```python
 from langchain.agents.middleware import PIIMiddleware
 
-middleware=[
+middleware = [
     guard_tool_calls,
     PIIMiddleware("email", strategy="redact", apply_to_tool_results=True),
     PIIMiddleware("iban", detector=r"\b[A-Z]{2}\d{2}(?: ?[A-Z0-9]{4}){3,7}\b", strategy="redact"),
-    ...
+    ...,
 ]
 ```
 
