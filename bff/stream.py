@@ -3,6 +3,7 @@
 UI events (JSON in `data:` lines):
   status    {text, step}             progress: what the agent is doing (step = tool call details)
   token     {text}                   a chunk of the answer
+  a2ui      {messages}               a card: A2UI messages for the page to draw (common.a2ui)
   approval  {text, action, actions}  the agent waits for an approval
   error     {code, message}          anything that went wrong, with a message for the user
   done      {}                       the turn is over
@@ -18,8 +19,8 @@ from collections.abc import AsyncGenerator
 from contextlib import suppress
 from dataclasses import dataclass, field
 
-from common import a2a_client
-from common.a2a_client import AgentEvent
+from common import a2a_client, a2ui
+from common.a2a_client import AgentEvent, Extras
 from common.errors import NotFound, UpstreamError, as_app_error
 from store import Store, TurnRecord
 
@@ -37,11 +38,12 @@ def sse(event_type: str, **payload) -> str:
 class TurnState:
     answer: str = ""
     steps: list[str] = field(default_factory=list)
+    cards: list[list[dict]] = field(default_factory=list)
     approval: dict | None = None
     pending_task_id: str | None = None
 
     def record(self, error: str | None = None) -> TurnRecord:
-        return TurnRecord(self.answer, tuple(self.steps), self.approval, error, self.pending_task_id)
+        return TurnRecord(self.answer, tuple(self.steps), self.approval, error, self.pending_task_id, tuple(self.cards))
 
 
 def to_sse(event: AgentEvent, state: TurnState) -> str:
@@ -49,6 +51,9 @@ def to_sse(event: AgentEvent, state: TurnState) -> str:
     if event.kind == "token":
         state.answer += event.text
         return sse("token", text=event.text)
+    if event.kind == "a2ui":
+        state.cards.append(event.data["messages"])
+        return sse("a2ui", messages=event.data["messages"])
     if event.kind == "status":
         state.steps.append(event.text)
         return sse("status", text=event.text, step=event.data)
@@ -69,6 +74,13 @@ class Turn:
     chat_id: str
     text: str
     pending: str | None = None
+    action: dict | None = None  # an A2UI action from a card, sent along as a data part
+
+
+def extras(turn: Turn) -> Extras:
+    """Every message says this page draws A2UI cards; a click on a card also sends its action."""
+    actions = [{"version": a2ui.VERSION, "action": turn.action}] if turn.action else []
+    return Extras(metadata=a2ui.renderer_capabilities(), data=actions, media_type=a2ui.MIME_TYPE)
 
 
 async def run_turn(store: Store, agent_url: str, turn: Turn) -> AsyncGenerator[str]:
@@ -86,7 +98,7 @@ async def _drive(store: Store, agent_url: str, turn: Turn, queue: asyncio.Queue[
     state, saved = TurnState(), False
     try:
         async with a2a_client.connect(agent_url) as agent:
-            async for event in agent.send(turn.chat_id, turn.text, task_id=turn.pending):
+            async for event in agent.send(turn.chat_id, turn.text, task_id=turn.pending, extras=extras(turn)):
                 queue.put_nowait(to_sse(event, state))
         await store.save_turn(turn.chat_id, state.record())
         saved = True

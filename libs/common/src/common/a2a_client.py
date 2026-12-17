@@ -5,6 +5,7 @@ Install with the `a2a` extra. The agent's protobuf stream events are reduced to
 
   status          progress text (+ `data` with the step, e.g. a tool call)
   token           a chunk of the answer
+  a2ui            a card: A2UI messages to draw (`data` = {"messages": [...]}, see common.a2ui)
   input_required  the agent waits for an approval (`data` = {tool, args})
   failed          the task failed (`text` is the user message)
   completed       the turn is done
@@ -17,10 +18,11 @@ from typing import Any, Literal
 
 import httpx
 from a2a.client import A2ACardResolver, A2AClientError, ClientConfig, create_client
-from a2a.helpers import get_text_parts, new_text_message
+from a2a.helpers import get_text_parts, new_data_part, new_text_message
 from a2a.types import AgentCard, Role, SendMessageRequest, StreamResponse, TaskState
 from google.protobuf.json_format import MessageToDict
 
+from common import a2ui
 from common.errors import AppError, Unavailable, UpstreamError
 
 # Quick connect, but a long wait between stream events: the agent is quiet while the model thinks.
@@ -28,7 +30,7 @@ STREAM_TIMEOUT = httpx.Timeout(10.0, read=300.0)
 CARD_TIMEOUT = httpx.Timeout(10.0)
 DELETE_TIMEOUT = httpx.Timeout(10.0)
 
-Kind = Literal["status", "token", "input_required", "failed", "completed"]
+Kind = Literal["status", "token", "a2ui", "input_required", "failed", "completed"]
 _KINDS: dict[int, Kind] = {
     TaskState.TASK_STATE_WORKING: "status",
     TaskState.TASK_STATE_INPUT_REQUIRED: "input_required",
@@ -56,10 +58,27 @@ def _plain(value: Any) -> Any:
     return int(value) if isinstance(value, float) and value.is_integer() else value
 
 
+def _is_a2ui(part) -> bool:
+    """A data part of type application/a2ui+json (in `media_type`, or in metadata as the A2UI extension puts it)."""
+    tagged = "mimeType" in part.metadata and part.metadata["mimeType"] == a2ui.MIME_TYPE
+    return part.HasField("data") and (part.media_type == a2ui.MIME_TYPE or tagged)
+
+
+def _a2ui_messages(parts) -> list | None:
+    """The A2UI messages in an artifact's A2UI data parts, or None if it has none."""
+    found = [p for p in parts if _is_a2ui(p)]
+    if not found:
+        return None
+    return [m for p in found for m in _plain(MessageToDict(p.data)) or [] if isinstance(m, dict)]
+
+
 def to_event(event: StreamResponse) -> AgentEvent | None:
     """Reduce one A2A stream event to an AgentEvent, or None if the UI doesn't need it."""
     if event.HasField("artifact_update"):
-        return AgentEvent("token", "".join(get_text_parts(event.artifact_update.artifact.parts)))
+        parts = event.artifact_update.artifact.parts
+        if (messages := _a2ui_messages(parts)) is not None:
+            return AgentEvent("a2ui", data={"messages": messages})
+        return AgentEvent("token", "".join(get_text_parts(parts)))
     if not event.HasField("status_update"):
         return None
     update = event.status_update
@@ -106,14 +125,32 @@ async def delete_thread(agent_url: str, context_id: str) -> None:
         raise _classify(exc, "agent") or exc from exc
 
 
+@dataclass(frozen=True)
+class Extras:
+    """What a message carries besides its text: metadata (e.g. common.a2ui capabilities) and data parts."""
+
+    metadata: dict = field(default_factory=dict)
+    data: list[dict] = field(default_factory=list)
+    media_type: str | None = None  # of the data parts
+
+
 class AgentConnection:
     """One HTTP connection to an agent; use `connect()` so it is always closed."""
 
     def __init__(self, client):
         self._client = client
 
-    async def send(self, context_id: str, text: str, task_id: str | None = None) -> AsyncIterator[AgentEvent]:
+    async def send(
+        self, context_id: str, text: str, task_id: str | None = None, extras: Extras | None = None
+    ) -> AsyncIterator[AgentEvent]:
         message = new_text_message(text, role=Role.ROLE_USER, context_id=context_id, task_id=task_id)
+        if extras is not None:
+            message.metadata.update(extras.metadata)
+            for item in extras.data:
+                part = new_data_part(item, media_type=extras.media_type)
+                if extras.media_type:
+                    part.metadata.update({"mimeType": extras.media_type})
+                message.parts.append(part)
         async for raw in self._client.send_message(SendMessageRequest(message=message)):
             event = to_event(raw)
             if event is not None:

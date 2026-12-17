@@ -21,6 +21,7 @@ from langchain_core.messages import ToolMessage
 from langgraph.errors import GraphBubbleUp
 from mcp.shared.exceptions import MCPError
 
+from cards import TurnContext, card_note_middleware
 from common.errors import Unavailable, as_app_error
 
 warnings.filterwarnings("ignore", category=LangChainBetaWarning)  # langchain.mcp is in beta
@@ -51,6 +52,8 @@ class AgentConfig:
     progress: dict[str, str] = field(default_factory=dict)  # tool -> text while the model proposes it
     running: dict[str, str] = field(default_factory=dict)  # tool -> text when an approved call runs
     done: dict[str, str] = field(default_factory=dict)  # tool -> text when the tool has returned
+    a2ui: dict[str, str] = field(default_factory=dict)  # tool -> A2UI template, a JSON file in the folder (cards.py)
+    card_note: str = ""  # added to the system prompt when the client shows cards
 
     @classmethod
     def load(cls, folder: str | Path, mcp_url: str | None = None) -> "AgentConfig":
@@ -113,6 +116,8 @@ async def build_agent(config: AgentConfig, model_settings: ModelSettings, checkp
             routes={"/skills/": FilesystemBackend(root_dir=config.folder / "skills", virtual_mode=True)},
         ),
         interrupt_on={tool: True for tool in config.approve_tools} or None,
-        middleware=[guard_tool_calls],
+        # guard_tool_calls is typed without a context; it doesn't read it, so TurnContext is fine.
+        middleware=[guard_tool_calls, card_note_middleware(config.card_note)],  # pyright: ignore[reportArgumentType]
+        context_schema=TurnContext,
         checkpointer=checkpointer,
     )

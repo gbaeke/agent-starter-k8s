@@ -8,8 +8,10 @@ from a2a.types import (
     TaskStatus,
     TaskStatusUpdateEvent,
 )
+from google.protobuf.json_format import MessageToDict
 
-from common.a2a_client import to_event
+from common import a2ui
+from common.a2a_client import AgentConnection, Extras, to_event
 
 
 def status(state, *parts) -> StreamResponse:
@@ -45,3 +47,46 @@ def test_token():
     update.artifact.parts.append(new_text_part("Sunny"))
     ev = to_event(StreamResponse(artifact_update=update))
     assert ev is not None and ev.kind == "token" and ev.text == "Sunny"
+
+
+def test_a2ui_artifact_becomes_an_a2ui_event():
+    messages = [
+        {"version": "1.0", "createSurface": {"surfaceId": "s1", "catalogId": "c"}},
+        {"version": "1.0", "updateDataModel": {"surfaceId": "s1", "path": "/", "value": {"days": 2}}},
+    ]
+    update = TaskArtifactUpdateEvent(task_id="t1", context_id="c1")
+    part = new_data_part(messages, media_type="application/a2ui+json")
+    update.artifact.parts.append(part)
+    ev = to_event(StreamResponse(artifact_update=update))
+    assert ev is not None and ev.kind == "a2ui" and ev.data == {"messages": messages}
+
+
+def test_a2ui_found_by_metadata_mime_type_too():
+    update = TaskArtifactUpdateEvent(task_id="t1", context_id="c1")
+    part = new_data_part([{"version": "1.0", "deleteSurface": {"surfaceId": "s1"}}])
+    part.metadata.update({"mimeType": "application/a2ui+json"})
+    update.artifact.parts.append(part)
+    ev = to_event(StreamResponse(artifact_update=update))
+    assert ev is not None and ev.kind == "a2ui"
+
+
+async def test_extras_ride_on_the_message():
+    sent = []
+
+    class FakeClient:
+        async def send_message(self, request):
+            sent.append(request.message)
+            return
+            yield  # an async generator that yields nothing
+
+    extras = Extras(
+        metadata=a2ui.renderer_capabilities(),
+        data=[{"version": "1.0", "action": {"name": "x"}}],
+        media_type=a2ui.MIME_TYPE,
+    )
+    async for _ in AgentConnection(FakeClient()).send("ctx", "hi", extras=extras):
+        pass
+    (message,) = sent
+    assert a2ui.accepts(MessageToDict(message.metadata))
+    text, data = message.parts
+    assert text.text == "hi" and data.media_type == a2ui.MIME_TYPE and data.metadata["mimeType"] == a2ui.MIME_TYPE

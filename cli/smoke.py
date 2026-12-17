@@ -14,7 +14,8 @@ import asyncio
 import sys
 import uuid
 
-from common.a2a_client import fetch_card
+from common import a2ui
+from common.a2a_client import Extras, fetch_card
 from turns import TurnResult, run_turn
 
 QUESTION = "What's the weather in Antwerp, Belgium right now?"
@@ -43,11 +44,14 @@ async def one_run(card) -> bool:
     report("ask", asked)
     if not check(asked.kind == "input_required" and "get_weather" in asked.prompt, "asks approval for get_weather"):
         return False
-    approved = await run_turn(card, ctx, "approve", task_id=asked.task_id)
+    # This turn says it draws A2UI cards, as the web UI does; the ask before it doesn't, as the CLI.
+    draws_cards = Extras(metadata=a2ui.renderer_capabilities())
+    approved = await run_turn(card, ctx, "approve", task_id=asked.task_id, extras=draws_cards)
     report("approve (new connection, same task)", approved)
     ok = check(approved.kind == "completed" and approved.task_id == asked.task_id, "approved task completes")
     ok &= check(any("Got the weather" in p for p in approved.progress), "tool ran and returned")
     ok &= check(bool(approved.answer), "streams an answer")
+    ok &= check(approved.cards == 1, "sends the forecast card (A2UI)")
     follow = await run_turn(card, ctx, FOLLOW_UP)
     report("follow-up (same context)", follow)
     return ok & check(follow.kind == "completed" and "antwerp" in follow.answer.lower(), "remembers the conversation")

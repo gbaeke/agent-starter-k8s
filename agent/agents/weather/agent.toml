@@ -32,6 +32,10 @@ mcp_url = "http://weather-mcp:8001/mcp"
 # A weather lookup has no side effects; it asks anyway to show how approvals work.
 approve_tools = ["get_weather"]
 
+# Added to the system prompt in turns whose client shows cards (A2UI, see [a2ui] below).
+card_note = """This user's screen shows each successful get_weather result as a forecast card with the numbers \
+per day. Don't repeat those numbers in a table: answer the question in a few sentences and point out what matters."""
+
 # Progress texts. {name} placeholders are filled from the tool call's arguments.
 # While the model proposes the call:
 [progress]
@@ -44,3 +48,8 @@ get_weather = "Fetching the weather for {location} from Open-Meteo…"
 # When the tool has returned:
 [done]
 get_weather = "Got the weather for {location}"
+
+# Cards: a tool result shown as an A2UI v1.0 surface, for clients that draw A2UI (the web UI does, the CLI
+# doesn't). The template is a fixed list of basic-catalog components; the tool's result is its data model.
+[a2ui]
+get_weather = "ui/forecast.json"

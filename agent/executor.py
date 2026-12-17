@@ -3,6 +3,7 @@
   A2A contextId        ->  LangGraph thread_id (the conversation)
   WORKING + message    <-  progress steps (text part + data part with the step)
   streamed artifact    <-  model tokens
+  "a2ui" artifact      <-  a card for a tool result, if the client draws A2UI (cards.py)
   INPUT_REQUIRED       <-  human-in-the-loop interrupt (approve / reject the tool calls)
   FAILED + message     <-  any error, as a message for the user (common.errors)
 
@@ -20,15 +21,18 @@ from a2a.server.agent_execution import AgentExecutor, RequestContext
 from a2a.server.events import EventQueue
 from a2a.server.tasks import TaskUpdater
 from a2a.types import TaskState
+from google.protobuf.json_format import MessageToDict
 from langchain_core.messages import AIMessageChunk
 from langgraph.types import Command
 
 import known_errors
 from agent import AgentConfig
+from cards import TurnContext, cards
+from common import a2ui
 from common.approvals import is_approval
 from common.errors import InvalidInput, as_app_error
 from common.validation import MAX_MESSAGE_CHARS, clean_text
-from progress import THINKING, Step, StepTracker, fill
+from progress import THINKING, Step, StepTracker, fill, messages_in
 
 log = logging.getLogger("executor")
 
@@ -39,6 +43,7 @@ class Turn:
     resumed: bool = False
     declined: bool = False
     replay: list[tuple[str, str]] = field(default_factory=list)
+    context: TurnContext = field(default_factory=TurnContext)
 
 
 def pending_actions(state) -> list[dict]:
@@ -76,9 +81,10 @@ class AnswerBuffer:
 
 
 class DeepAgentExecutor(AgentExecutor):
-    def __init__(self, agent, config: AgentConfig):
+    def __init__(self, agent, config: AgentConfig, templates: dict[str, list[dict]] | None = None):
         self.agent = agent
         self.config = config
+        self.templates = templates or {}
 
     async def execute(self, context: RequestContext, event_queue: EventQueue) -> None:
         task = context.current_task
@@ -90,7 +96,7 @@ class DeepAgentExecutor(AgentExecutor):
         updater = TaskUpdater(event_queue, task.id, task.context_id)
         log.info("turn context=%s task=%s", task.context_id, task.id)
         try:
-            await self._run(context.get_user_input(), task.context_id, updater)
+            await self._run(context.get_user_input(), task.context_id, updater, self._turn_context(context))
         except Exception as exc:  # noqa: BLE001 - edge: every failure becomes a FAILED task
             error = as_app_error(exc, log, known_errors.classify)
             parts = [new_text_part(error.user_message), new_data_part({"error": error.to_dict()})]
@@ -99,10 +105,16 @@ class DeepAgentExecutor(AgentExecutor):
     async def cancel(self, context: RequestContext, event_queue: EventQueue) -> None:
         raise NotImplementedError("cancel is not supported")
 
-    async def _run(self, user_input: str, context_id: str, updater: TaskUpdater) -> None:
+    def _turn_context(self, context: RequestContext) -> TurnContext:
+        """Cards only for a client that says, in this message, that it draws A2UI with the basic catalog."""
+        metadata = MessageToDict(context.message.metadata) if context.message is not None else {}
+        return TurnContext(cards=bool(self.templates) and a2ui.accepts(metadata))
+
+    async def _run(self, user_input: str, context_id: str, updater: TaskUpdater, turn_context: TurnContext) -> None:
         text = clean_text(user_input, field="Message", max_len=MAX_MESSAGE_CHARS)
         thread = {"configurable": {"thread_id": context_id}}
         turn = await self._plan(thread, text)
+        turn.context = turn_context
         await updater.start_work()
         # Updates right at the start of a resumed task reach the caller without their message,
         # so a resumed turn announces its first step when LangGraph replays the approved call.
@@ -131,7 +143,8 @@ class DeepAgentExecutor(AgentExecutor):
         """Two LangGraph streams: "messages" for answer tokens, "updates" for finished steps."""
         tracker = StepTracker(self.config, turn.replay, declined=turn.declined)
         answer = AnswerBuffer(updater)
-        async for mode, data in self.agent.astream(turn.graph_input, thread, stream_mode=["messages", "updates"]):
+        stream = self.agent.astream(turn.graph_input, thread, stream_mode=["messages", "updates"], context=turn.context)
+        async for mode, data in stream:
             if mode == "messages":
                 chunk = data[0]
                 if isinstance(chunk, AIMessageChunk) and chunk.text:
@@ -140,7 +153,16 @@ class DeepAgentExecutor(AgentExecutor):
             for step in tracker.steps(data):
                 await answer.flush()  # keep text and steps in the order they happened
                 await self._report(updater, step)
+            if turn.context.cards:
+                await self._send_cards(updater, messages_in(data), answer)
         await answer.flush()
+
+    async def _send_cards(self, updater: TaskUpdater, messages: list, answer: AnswerBuffer) -> None:
+        for card in cards(messages, self.templates):
+            await answer.flush()
+            part = new_data_part(card, media_type=a2ui.MIME_TYPE)
+            part.metadata.update({"mimeType": a2ui.MIME_TYPE})  # where the A2UI A2A extension looks for it
+            await updater.add_artifact([part], name="a2ui")
 
     async def _report(self, updater: TaskUpdater, step: Step) -> None:
         log.info("progress: %s", step.text)

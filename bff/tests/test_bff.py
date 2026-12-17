@@ -7,11 +7,13 @@ import pytest
 from fastapi.testclient import TestClient
 
 import main
+from common import a2ui
 from common.a2a_client import AgentEvent
-from common.errors import UpstreamError
+from common.errors import InvalidInput, UpstreamError
 from identity import COOKIE, owner_from_cookie
+from main import checked_action
 from store import title_from
-from stream import TurnState, to_sse
+from stream import Turn, TurnState, extras, to_sse
 
 
 @pytest.fixture
@@ -40,6 +42,33 @@ def test_to_sse_tracks_state():
     assert approval["actions"] == [{"tool": "get_weather", "args": {}}]
     record = state.record()
     assert record.answer == "Sun" and record.steps == ("Thinking…",) and record.pending_task_id == "t1"
+
+
+def test_to_sse_passes_cards_on_and_keeps_them():
+    state = TurnState()
+    messages = [{"version": "1.0", "deleteSurface": {"surfaceId": "s1"}}]
+    assert parse(to_sse(AgentEvent("a2ui", data={"messages": messages}), state)) == {
+        "type": "a2ui",
+        "messages": messages,
+    }
+    assert state.record().cards == (messages,)
+
+
+def test_every_turn_says_the_page_draws_a2ui():
+    plain = extras(Turn("c1", "hi"))
+    assert a2ui.accepts(plain.metadata) and plain.data == []
+    action = {"name": "full_week", "surfaceId": "s1", "sourceComponentId": "week", "timestamp": "t", "context": {}}
+    clicked = extras(Turn("c1", "What's the 7-day forecast?", action=action))
+    assert clicked.data == [{"version": "1.0", "action": action}] and clicked.media_type == a2ui.MIME_TYPE
+
+
+def test_card_actions_are_checked():
+    ok = {"name": "full_week", "surfaceId": "s1", "sourceComponentId": "week", "timestamp": "t", "context": {}}
+    assert checked_action(ok) == ok and checked_action(None) is None
+    with pytest.raises(InvalidInput, match="incomplete"):
+        checked_action({"name": "full_week"})
+    with pytest.raises(InvalidInput, match="too large"):
+        checked_action(ok | {"context": {"x": "y" * 5000}})
 
 
 def test_to_sse_failed_raises_user_message():

@@ -5,6 +5,7 @@ list, calls the agent over A2A (one contextId per chat) and streams the answer
 back as Server-Sent Events. A Teams bot would play exactly this role.
 """
 
+import json
 import uuid
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
@@ -29,6 +30,7 @@ from store import Store, open_store
 log = setup_logging("weather-bff")
 STATIC = Path(__file__).parent / "static"
 MAX_BODY_BYTES = 64 * 1024
+MAX_ACTION_BYTES = 4 * 1024  # an A2UI action from a card: a name and a small resolved context
 
 
 @dataclass(frozen=True)
@@ -107,6 +109,20 @@ async def on_unexpected_error(request: Request, exc: Exception) -> JSONResponse:
 class NewMessage(BaseModel):
     # A loose upper bound here; clean_text applies the real rules after normalizing.
     text: str = Field(max_length=MAX_MESSAGE_CHARS * 2)
+    action: dict | None = None  # an A2UI action from a card (common.a2ui); `text` is its userMessage
+
+
+def checked_action(action: dict | None) -> dict | None:
+    """An A2UI action as the page sent it: small, with the fields the spec requires. The agent gets it as is."""
+    if action is None:
+        return None
+    if len(json.dumps(action)) > MAX_ACTION_BYTES:
+        raise InvalidInput("The card action is too large.")
+    if not all(isinstance(action.get(k), str) for k in ("name", "surfaceId", "sourceComponentId", "timestamp")):
+        raise InvalidInput("The card action is incomplete.")
+    if not isinstance(action.get("context", {}), dict):
+        raise InvalidInput("The card action is incomplete.")
+    return action
 
 
 def store(request: Request) -> Store:
@@ -165,8 +181,9 @@ async def delete_chat(request: Request, chat_id: uuid.UUID) -> None:
 @app.post("/api/chats/{chat_id}/messages")
 async def send_message(request: Request, chat_id: uuid.UUID, body: NewMessage) -> StreamingResponse:
     text = clean_text(body.text, field="Message", max_len=MAX_MESSAGE_CHARS)
+    action = checked_action(body.action)
     chat = str(chat_id)
     # before streaming starts, so a 404 (not yours) or 409 (still answering) is a plain JSON error
     pending = await store(request).record_user_message(owner_of(request), chat, text)
-    events = stream.run_turn(store(request), SETTINGS.agent_url, stream.Turn(chat, text, pending))
+    events = stream.run_turn(store(request), SETTINGS.agent_url, stream.Turn(chat, text, pending, action))
     return StreamingResponse(events, media_type="text/event-stream", headers={"Cache-Control": "no-cache"})

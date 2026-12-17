@@ -1,0 +1,36 @@
+[
+  {"id": "root", "component": "Card", "child": "main"},
+  {"id": "main", "component": "Column", "children": ["header", "now", "days", "footer"]},
+
+  {"id": "header", "component": "Row", "align": "end", "children": ["place", "country"]},
+  {"id": "place", "component": "Text", "text": {"@path": "/location/name"}},
+  {"id": "country", "component": "Text", "variant": "caption", "text": {"@path": "/location/country"}},
+
+  {"id": "now", "component": "Column", "children": ["now_line", "now_facts"]},
+  {"id": "now_line", "component": "Text",
+   "text": {"@call": "formatString", "args": {"value": "${/current/temperature_c} °C, ${/current/summary}"}}},
+  {"id": "now_facts", "component": "Text", "variant": "caption",
+   "text": {"@call": "formatString",
+            "args": {"value": "Feels like ${/current/feels_like_c} °C · wind ${/current/wind_kmh} km/h · humidity ${/current/humidity_pct}%"}}},
+
+  {"id": "days", "component": "List", "direction": "horizontal",
+   "children": {"componentId": "day", "path": "/daily"}},
+  {"id": "day", "component": "Card", "child": "day_col"},
+  {"id": "day_col", "component": "Column", "children": ["day_date", "day_summary", "day_range", "day_rain"]},
+  {"id": "day_date", "component": "Text", "text": {"@path": "date"}},
+  {"id": "day_summary", "component": "Text", "variant": "caption", "text": {"@path": "summary"}},
+  {"id": "day_range", "component": "Text",
+   "text": {"@call": "formatString", "args": {"value": "${min_c}° / ${max_c}°"}}},
+  {"id": "day_rain", "component": "Text", "variant": "caption",
+   "text": {"@call": "formatString", "args": {"value": "${precipitation_chance_pct}% · ${precipitation_mm} mm"}}},
+
+  {"id": "footer", "component": "Row", "justify": "spaceBetween", "align": "center", "children": ["source", "week"]},
+  {"id": "source", "component": "Text", "variant": "caption",
+   "text": {"@call": "formatString", "args": {"value": "Data: ${/source}"}}},
+  {"id": "week", "component": "Button", "child": "week_label",
+   "action": {"event": {"name": "full_week",
+                        "userMessage": {"@call": "formatString",
+                                        "args": {"value": "What's the 7-day forecast for ${/location/name}, ${/location/country}?"}},
+                        "context": {"location": {"@path": "/location/name"}}}}},
+  {"id": "week_label", "component": "Text", "text": "Ask for the full week"}
+]

@@ -17,7 +17,7 @@ import uvicorn
 from a2a.server.request_handlers import DefaultRequestHandler
 from a2a.server.routes import create_agent_card_routes, create_jsonrpc_routes
 from a2a.server.tasks import DatabaseTaskStore
-from a2a.types import AgentCapabilities, AgentCard, AgentInterface, AgentSkill
+from a2a.types import AgentCapabilities, AgentCard, AgentExtension, AgentInterface, AgentSkill
 from opentelemetry.instrumentation.asgi import OpenTelemetryMiddleware
 from starlette.applications import Starlette
 from starlette.middleware import Middleware
@@ -25,9 +25,11 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
+import cards
 import known_errors
 import threads
 from agent import AgentConfig, ModelSettings, build_agent
+from common import a2ui
 from common.errors import as_app_error
 from common.logs import setup_logging
 from common.settings import env_int, env_str, env_url, load_settings
@@ -78,7 +80,7 @@ def agent_card(config: AgentConfig, settings: Settings) -> AgentCard:
         version=settings.version,
         default_input_modes=["text/plain"],
         default_output_modes=["text/plain"],
-        capabilities=AgentCapabilities(streaming=True),
+        capabilities=AgentCapabilities(streaming=True, extensions=[a2ui_extension(config)] if config.a2ui else []),
         supported_interfaces=[
             AgentInterface(protocol_binding="JSONRPC", url=settings.public_url, protocol_version="1.0")
         ],
@@ -92,6 +94,13 @@ def agent_card(config: AgentConfig, settings: Settings) -> AgentCard:
             )
         ],
     )
+
+
+def a2ui_extension(config: AgentConfig) -> AgentExtension:
+    """A2UI over A2A (common.a2ui): this agent can send cards drawn with the basic catalog."""
+    params = {"supportedCatalogIds": [a2ui.BASIC_CATALOG], "acceptsInlineCatalogs": False}
+    description = f"Shows {', '.join(sorted(config.a2ui))} results as A2UI v1.0 cards"
+    return AgentExtension(uri=a2ui.EXTENSION_URI, description=description, required=False, params=params)
 
 
 async def build_with_retry(config: AgentConfig, settings: Settings, checkpointer):
@@ -149,7 +158,9 @@ async def main() -> None:
         card = agent_card(config, settings)
         task_store = DatabaseTaskStore(stores.engine, table_name=threads.TASK_TABLE)
         handler = DefaultRequestHandler(
-            agent_executor=DeepAgentExecutor(agent, config), task_store=task_store, agent_card=card
+            agent_executor=DeepAgentExecutor(agent, config, cards.load_templates(config.folder, config.a2ui)),
+            task_store=task_store,
+            agent_card=card,
         )
         app = build_app(handler, card, stores)
         server = uvicorn.Server(uvicorn.Config(app, host="0.0.0.0", port=settings.port, log_level="warning"))
