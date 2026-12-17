@@ -21,7 +21,7 @@ from dataclasses import dataclass
 
 import threads
 from common.logs import setup_logging
-from common.settings import Retention, env_int, env_str, env_url, load_settings
+from common.settings import Retention, env_bool, env_int, env_url, load_settings
 
 log = logging.getLogger("cleanup")
 
@@ -39,7 +39,7 @@ class Settings:
             database_url=env_url("DATABASE_URL", schemes=("postgresql",)),
             retention=Retention.from_env(),
             batch_size=env_int("CLEANUP_BATCH_SIZE", 100, lo=1, hi=1000),
-            dry_run=env_str("DRY_RUN", "false").lower() == "true",
+            dry_run=env_bool("DRY_RUN", False),
         )
 
 

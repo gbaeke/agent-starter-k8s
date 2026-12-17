@@ -17,7 +17,7 @@ from typing import Any
 from microsoft.opentelemetry import use_microsoft_opentelemetry
 from opentelemetry.sdk.resources import Resource
 
-from common.settings import env_str
+from common.settings import env_bool, env_str
 
 log = logging.getLogger(__name__)
 
@@ -31,7 +31,7 @@ class TelemetrySettings:
     def from_env(cls) -> "TelemetrySettings":
         return cls(
             connection_string=env_str("APPLICATIONINSIGHTS_CONNECTION_STRING", "-").removeprefix("-") or None,
-            record_content=env_str("TELEMETRY_RECORD_CONTENT", "false").lower() == "true",
+            record_content=env_bool("TELEMETRY_RECORD_CONTENT", False),
         )
 
 
