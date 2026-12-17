@@ -24,6 +24,7 @@ and in which commit. Everything else is still open.
 | H6. Partial response saved as complete | ✅ Done | `014ab15` |
 | M1. Body limit depends on Content-Length | ✅ Done (no ingress limit yet) | `014ab15` |
 | M3. Weather arrays of different lengths | ✅ Done | `014ab15` |
+| Browser state | ✅ Done | see the section |
 
 ## Scope and evidence
 
@@ -98,8 +99,8 @@ this with agent-side writers. Keep database transactions short and release them 
 > the task still waits for input. If it does, or the agent can't be reached, the pending task is kept and the
 > card is reopened (decision back to `null`); the web UI reloads the chat after a failed decision. Checked live:
 > with the agent scaled to 0, approving reopened the card, and approving again later completed the turn.
-> **Still open:** binding each decision to its task and approval, so a stale card can't answer a newer prompt
-> (see *Browser state*).
+> A card's decision now also goes to the card's own chat (see *Browser state*). **Still open:** binding a
+> decision to one task, so an old card in the same chat can't answer a newer approval.
 
 **Reproduced** · [Decision write](../bff/store.py#L155-L173) · [Stream failure](../bff/stream.py#L84-L99) · [Agent resume](../agent/executor.py#L114-L123)
 
@@ -325,7 +326,13 @@ boolean parsing, common cleanup settings, timeout policy and client error transl
 Use one source for the [retention values](../deploy/k8s/base/weather/config.yaml#L18-L33) that must
 match across services. Generic repository or service base classes would add little here.
 
-### Browser state
+### Browser state — ✅ Done
+
+> **✅ Done.** Each answer remembers the chat it was sent in and only draws while its bubble is on screen, so an
+> answer or approval card never appears in another chat, and a card's decision goes to the card's own chat.
+> "Busy" is per chat: another chat can be used while one answers. An older `openChat` that answers late is
+> ignored. Checked in the browser: a question in chat A, a switch to chat B, and the approval of A's card
+> while B was still answering all stayed in their own chat.
 
 [Open chat](../bff/static/index.html#L311-L322) · [Polling](../bff/static/index.html#L327-L339) · [Sending](../bff/static/index.html#L357-L383) · [Approval cards](../bff/static/index.html#L387-L405)
 
@@ -388,7 +395,7 @@ and [AKS](AKS.md) plans.
 | P1 | Message response or database commit acknowledgement is lost | Replaying the operation creates no duplicate messages | Open |
 | P1 | Browser disconnects during a large answer or a pod receives SIGTERM | Memory stays bounded and the turn reaches a recoverable state | Open |
 | P1 | Weather API returns malformed JSON or uneven arrays | A clear upstream error reaches the caller | ✅ `mcp-weather/tests/test_weather.py` |
-| P1 | Browser switches chats during approval | The card and decision stay bound to the original chat | Open |
+| P1 | Browser switches chats during approval | The card and decision stay bound to the original chat | ◐ Checked by hand in the browser; no automated browser test |
 | P2 | Large histories, cleanup batches and invalid stress-test arguments | Resource use stays bounded and invalid arguments fail fast | Open |
 
 Use real PostgreSQL integration tests for transaction and locking guarantees, simulated network
@@ -403,7 +410,7 @@ failures for delivery uncertainty, and browser tests for navigation and stale ca
 | 3. Resilience | Deadlines, cancellation, database timeouts and retry classification | Medium | ◐ Model timeout and retries only |
 | 4. Resource protection | Admission control, bounded queues, history pagination and byte limits | Medium | ◐ Request body limit only |
 | 5. Operations | Shutdown, readiness, connection budgets and network restrictions | Medium | Open |
-| 6. Maintainability | Shared settings, browser state separation and telemetry redaction | Small–medium | Open |
+| 6. Maintainability | Shared settings, browser state separation and telemetry redaction | Small–medium | ◐ Shared boolean settings and browser state done |
 
 The most useful acceptance criterion is that a late, repeated or interrupted operation cannot
 silently change the outcome of another turn. Prove that across replicas before expanding the

@@ -178,8 +178,10 @@
 </main>
 <script>
 // The UI only talks to the BFF (/api/...). It never calls the agent directly.
-let current = null;
-let busy = false;
+let current = null;          // the chat on screen
+const running = new Set();   // chats this page is sending a message in; others stay usable meanwhile
+let following = null;        // {id} of the chat whose answer we wait for after reopening it (followAnswer)
+let opening = 0;             // the latest openChat call: an older one that answers late is ignored
 
 // Name, description and sample questions come from the agent's Agent Card (GET /api/agent).
 let AGENT = { name: "Weather agent", description: "", examples: [], service: "weather-agent", max_chars: 4000 };
@@ -297,13 +299,13 @@ async function loadChats() {
 async function deleteChat(id) {
   try { await api(`/api/chats/${id}`, { method: "DELETE" }); }
   catch (err) { addRow("agent", errorHtml(`Could not delete the chat: ${err.message}`)); return; }
-  if (id === current) { current = null; setHeader(); showSamples(); }
+  if (id === current) { current = null; following = null; updateBusy(); setHeader(); showSamples(); }
   await loadChats();
 }
 
 async function newChat() {
   const chat = await getJSON("/api/chats", { method: "POST" });
-  current = chat.id; setHeader(chat.title, chat.id); showSamples();
+  current = chat.id; following = null; updateBusy(); setHeader(chat.title, chat.id); showSamples();
   document.body.classList.remove("drawer");
   await loadChats(); $("text").focus();
 }
@@ -316,9 +318,11 @@ const RENDER = {
 };
 
 async function openChat(id) {
+  const seq = ++opening;
   let chat;
   try { chat = await getJSON(`/api/chats/${id}`); } catch (err) { addRow("agent", errorHtml(err.message)); return; }
-  current = id;
+  if (seq !== opening) return;  // another chat was opened meanwhile
+  current = id; following = null; updateBusy();  // followAnswer below marks it again if still answering
   setHeader(chat.title, id);
   thread.innerHTML = "";
   if (!chat.messages.length) showSamples();
@@ -333,14 +337,16 @@ async function openChat(id) {
 const FOLLOW_MS = 2000;
 function followAnswer(id) {
   agentBubble([], "", true).writing();
-  setBusy(true);
+  const token = following = { id };
+  updateBusy();
   const poll = async () => {
-    if (current !== id) return setBusy(false);
+    if (following !== token) return;  // the user opened another chat (or this one again: a new poll took over)
     let answering = false;
     try { answering = (await getJSON(`/api/chats/${id}`)).answering; } catch { /* reopening shows the error */ }
+    if (following !== token) return;
     if (answering) return setTimeout(poll, FOLLOW_MS);
-    setBusy(false);
-    if (current === id) openChat(id);
+    following = null; updateBusy();
+    openChat(id);
   };
   setTimeout(poll, FOLLOW_MS);
 }
@@ -361,39 +367,43 @@ async function readEvents(res, onEvent) {
 
 // `decision` is set when the text answers an approval card: the card shows the choice,
 // so no separate user bubble is added. `action` is an A2UI action from a card, sent along with its text.
-async function send(text, decision = false, action = null) {
+// The answer belongs to `chat`: it is drawn only while its bubble is on screen, so switching chats never puts it
+// (or its approval card) in another chat. Reopening the chat later shows it from the BFF.
+async function send(text, decision = false, chat = current, action = null) {
   text = (text ?? $("text").value).trim();
-  if (!text || busy) return;
-  try { if (!current) await newChat(); } catch (err) { addRow("agent", errorHtml(err.message)); return; }
+  if (!text || isBusy(chat)) return;
+  try { if (!chat) { await newChat(); chat = current; } } catch (err) { addRow("agent", errorHtml(err.message)); return; }
   if (thread.querySelector(".empty")) thread.innerHTML = "";  // first message: hide the samples
   if (!decision) { $("text").value = ""; grow(); userRow(text); }
-  setBusy(true);
+  running.add(chat); updateBusy();
   const view = agentBubble([], "", true);
+  const shown = () => view.bubble.isConnected;
   let full = "", ended = false, failed = false;
   const handlers = {
     status: ev => view.add(ev.text, ev.step),
-    a2ui: ev => { view.card(ev.messages); scrollDown(); },
-    token: ev => { if (!full) view.writing(); full += ev.text; view.answer.innerHTML = md(full); scrollDown(); },
-    approval: ev => { ended = true; view.close(); if (!full && !view.count) view.bubble.closest(".row").remove(); approvalCard(ev.text, ev); },
+    a2ui: ev => { if (shown()) { view.card(ev.messages); scrollDown(); } },
+    token: ev => { if (!full) view.writing(); full += ev.text; view.answer.innerHTML = md(full); if (shown()) scrollDown(); },
+    approval: ev => { ended = true; view.close(); if (!shown()) return;
+      if (!full && !view.count) view.bubble.closest(".row").remove(); approvalCard(ev.text, ev, null, chat); },
     error: ev => { ended = failed = true; view.close(); view.answer.insertAdjacentHTML("beforeend", errorHtml(ev.message)); },
     done: () => { ended = true; view.close(); },
   };
   try {
-    const res = await api(`/api/chats/${current}/messages`, {
+    const res = await api(`/api/chats/${chat}/messages`, {
       method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(action ? { text, action } : { text }) });
     await readEvents(res, ev => (handlers[ev.type] || (() => {}))(ev));
   } catch (err) {
     ended = failed = true; view.close(); view.answer.innerHTML = errorHtml(err.message);
   }
   if (!ended) { failed = true; view.close(); view.answer.innerHTML = errorHtml(`No answer from the agent. Check kubectl logs deploy/${AGENT.service} -n weather.`); }
-  setBusy(false);
-  if (decision && failed) return openChat(current);  // the card may wait again if the agent never got the decision
+  running.delete(chat); updateBusy();
+  if (decision && failed && shown()) return openChat(chat);  // the card may wait again if the agent never got the decision
   loadChats();
 }
 
 // The proposed tool calls with their arguments. `decision` is "approved" / "rejected" for a card
 // from history; null or undefined means it still waits, so it gets the buttons.
-function approvalCard(text, data, decision) {
+function approvalCard(text, data, decision, chat = current) {
   const actions = data.actions || (data.action ? [data.action] : []);
   const dl = args => { const rows = Object.entries(args || {}).map(([k, v]) =>
     `<dt>${escape(k)}</dt><dd>${escape(typeof v === "string" ? v : JSON.stringify(v))}</dd>`).join(""); return rows ? `<dl>${rows}</dl>` : ""; };
@@ -405,11 +415,11 @@ function approvalCard(text, data, decision) {
       ${decision ? decided(decision) : `<div class="actions"><button class="btn primary" type="button" data-d="approve">Approve</button><button class="btn" type="button" data-d="reject">Reject</button></div>`}
     </div>`);
   card.querySelectorAll("[data-d]").forEach(b => b.addEventListener("click", () => {
-    if (busy) return;
+    if (isBusy(chat)) return;
     const approve = b.dataset.d === "approve";
     card.querySelector(".actions").outerHTML = decided(approve ? "approved" : "rejected");
     card.querySelector(".approval").classList.add("done");
-    send(approve ? "approve" : "Rejected by the user.", true);
+    send(approve ? "approve" : "Rejected by the user.", true, chat);
   }));
 }
 
@@ -447,13 +457,15 @@ async function mountCard(container, messages) {
 }
 
 // A button on a card: its userMessage becomes the user's message, its action rides along for the agent.
+// Cards are only on screen in the chat they belong to, so that is the current chat.
 function onCardAction(action) {
-  if (busy) return;
+  if (isBusy(current)) return;
   const text = String(action.userMessage || `[${action.name}]`).slice(0, AGENT.max_chars);
-  send(text, false, action);
+  send(text, false, current, action);
 }
 
-function setBusy(on) { busy = on; $("sendbtn").disabled = on; }
+const isBusy = chat => running.has(chat) || following?.id === chat;
+function updateBusy() { $("sendbtn").disabled = isBusy(current); }
 function grow() { const t = $("text"); t.style.height = "auto"; t.style.height = Math.min(t.scrollHeight, 160) + "px"; }
 
 $("composer").addEventListener("submit", e => { e.preventDefault(); send(); });
