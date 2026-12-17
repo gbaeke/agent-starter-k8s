@@ -15,8 +15,7 @@ import asyncio
 import json
 import logging
 from collections.abc import AsyncGenerator
-from contextlib import suppress
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from common import a2a_client
 from common.a2a_client import AgentEvent
@@ -25,6 +24,7 @@ from store import Store, TurnRecord
 
 log = logging.getLogger("stream")
 INTERRUPTED = "The service restarted before the answer was complete. Ask again to see it."
+INCOMPLETE = "The agent stopped before the answer was complete. Please ask again."
 SHUTDOWN_WAIT_SECONDS = 45  # on shutdown, how long running turns may finish (grace period: 60)
 _turns: set[asyncio.Task] = set()  # running turns; also keeps a reference, so none is garbage-collected
 
@@ -39,6 +39,7 @@ class TurnState:
     steps: list[str] = field(default_factory=list)
     approval: dict | None = None
     pending_task_id: str | None = None
+    ended: bool = False  # the agent said the turn is over: completed, or waiting for an approval
 
     def record(self, error: str | None = None) -> TurnRecord:
         return TurnRecord(self.answer, tuple(self.steps), self.approval, error, self.pending_task_id)
@@ -55,11 +56,12 @@ def to_sse(event: AgentEvent, state: TurnState) -> str:
     if event.kind == "input_required":
         actions = event.data.get("actions") or [event.data]
         state.approval = {"text": event.text, "action": actions[0], "actions": actions}
-        state.pending_task_id = event.task_id
+        state.pending_task_id, state.ended = event.task_id, True
         return sse("approval", **state.approval)
     if event.kind == "failed":
         raise UpstreamError(event.text or "The agent could not finish this request.", code="agent_failed")
-    return ""  # completed: `done` follows when the stream ends
+    state.ended = True  # completed: `done` follows when the stream ends
+    return ""
 
 
 @dataclass(frozen=True)
@@ -88,21 +90,44 @@ async def _drive(store: Store, agent_url: str, turn: Turn, queue: asyncio.Queue[
         async with a2a_client.connect(agent_url) as agent:
             async for event in agent.send(turn.chat_id, turn.text, task_id=turn.pending):
                 queue.put_nowait(to_sse(event, state))
+        if not state.ended:  # the stream closed without saying the turn is over: don't save half an answer as all
+            raise UpstreamError(INCOMPLETE, code="agent_incomplete")
         await store.save_turn(turn.chat_id, state.record())
         saved = True
         queue.put_nowait(sse("done"))
     except Exception as exc:  # noqa: BLE001 - edge: every failure becomes an SSE error event
         error = as_app_error(exc, log, a2a_client.classify("weather agent"))
         saved = True
-        with suppress(NotFound):  # the chat is gone (that may be the error): nothing to save it in
-            await store.save_turn(turn.chat_id, state.record(error.user_message))
+        await _save_unfinished(store, agent_url, turn, state.record(error.user_message))
         queue.put_nowait(sse("error", **error.to_dict()))
     finally:
         if not saved:  # cancelled: the BFF is shutting down and the turn didn't finish in time
             log.warning("turn interrupted chat=%s", turn.chat_id)
-            with suppress(NotFound):
-                await asyncio.shield(store.save_turn(turn.chat_id, state.record(INTERRUPTED)))
+            await asyncio.shield(_save_unfinished(store, agent_url, turn, state.record(INTERRUPTED)))
         queue.put_nowait(None)
+
+
+async def _save_unfinished(store: Store, agent_url: str, turn: Turn, record: TurnRecord) -> None:
+    """Save a turn that failed or was cut off. Never raises: the browser gets its error event either way."""
+    try:
+        if turn.pending and record.pending_task_id is None and await _still_waits(agent_url, turn.pending):
+            record = replace(record, pending_task_id=turn.pending)
+            await store.reopen_approval(turn.chat_id)
+        await store.save_turn(turn.chat_id, record)
+    except NotFound:
+        pass  # the chat is gone (that may be the error): nothing to save it in
+    except Exception:  # edge: logged; the store failing must not hide the turn's own error
+        log.exception("could not save the unfinished turn chat=%s", turn.chat_id)
+
+
+async def _still_waits(agent_url: str, task_id: str) -> bool:
+    """An approval turn failed: did the agent get the decision? If the agent can't say, assume not, so the card
+    opens again; should the agent have finished the task after all, the next decision fails and asks again."""
+    try:
+        return await a2a_client.waits_for_input(agent_url, task_id)
+    except Exception:  # edge: logged; not knowing means asking the user again
+        log.warning("could not ask the agent about task=%s", task_id, exc_info=True)
+        return True
 
 
 async def finish_running_turns() -> None:

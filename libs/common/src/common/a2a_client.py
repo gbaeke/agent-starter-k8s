@@ -18,7 +18,8 @@ from typing import Any, Literal
 import httpx
 from a2a.client import A2ACardResolver, A2AClientError, ClientConfig, create_client
 from a2a.helpers import get_text_parts, new_text_message
-from a2a.types import AgentCard, Role, SendMessageRequest, StreamResponse, TaskState
+from a2a.types import AgentCard, GetTaskRequest, Role, SendMessageRequest, StreamResponse, TaskState
+from a2a.utils.errors import TaskNotFoundError
 from google.protobuf.json_format import MessageToDict
 
 from common.errors import AppError, Unavailable, UpstreamError
@@ -91,6 +92,22 @@ async def fetch_card(url: str) -> AgentCard:
             return await A2ACardResolver(httpx_client=http, base_url=url).get_agent_card()
     except Exception as exc:
         raise _classify(exc, "agent") or exc from exc
+
+
+async def waits_for_input(agent_url: str, task_id: str) -> bool:
+    """Whether the agent's task still waits for an approval (A2A GetTask). An unknown task doesn't."""
+    try:
+        async with httpx.AsyncClient(timeout=CARD_TIMEOUT) as http:
+            client = await create_client(agent_url, client_config=ClientConfig(httpx_client=http))
+            try:
+                task = await client.get_task(GetTaskRequest(id=task_id))
+            finally:
+                await client.close()
+    except TaskNotFoundError:
+        return False
+    except Exception as exc:
+        raise _classify(exc, "agent") or exc from exc
+    return task.status.state == TaskState.TASK_STATE_INPUT_REQUIRED
 
 
 async def delete_thread(agent_url: str, context_id: str) -> None:

@@ -61,6 +61,15 @@ def test_oversized_body_is_rejected(client):
     assert response.json() == {"error": {"code": "invalid_input", "message": "The request is too large."}}
 
 
+def test_oversized_body_without_content_length_is_rejected(client):
+    """Sent in chunks, so there is no Content-Length to check up front: the bytes are counted."""
+    chat = "6f9619ff-8b86-d011-b42d-00c04fc964ff"
+    chunks = (b"x" * 1024 for _ in range(main.MAX_BODY_BYTES // 1024 + 1))
+    response = client.post(f"/api/chats/{chat}/messages", content=chunks)
+    assert response.status_code == 400
+    assert response.json() == {"error": {"code": "invalid_input", "message": "The request is too large."}}
+
+
 def test_empty_message_is_rejected(client):
     chat = "6f9619ff-8b86-d011-b42d-00c04fc964ff"
     response = client.post(f"/api/chats/{chat}/messages", json={"text": " \u200b "})

@@ -172,6 +172,15 @@ class Store:
             await cur.execute(sql, (title, chat_id))
         return pending
 
+    async def reopen_approval(self, chat_id: str) -> None:
+        """The decision on the last approval card never reached the agent: the card waits again."""
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                """UPDATE chat_messages SET data = jsonb_set(data, '{decision}', 'null')
+                   WHERE id = (SELECT max(id) FROM chat_messages WHERE chat_id = %s AND role = 'approval')""",
+                (chat_id,),
+            )
+
     async def save_turn(self, chat_id: str, turn: TurnRecord) -> None:
         """Store the turn and end `answering`. Called only after record_user_message checked the owner in the
         same request. NotFound when the chat is gone (deleted despite the guard, e.g. after 10 minutes)."""
