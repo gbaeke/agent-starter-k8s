@@ -112,3 +112,11 @@ def test_how_it_works_page_is_served(client):
     response = client.get("/how")
     assert response.status_code == 200
     assert "How it works" in response.text
+
+
+@pytest.mark.parametrize("path", ["/", "/how"])
+def test_pages_are_checked_again_on_every_load(client, path):
+    """So a normal reload after a deploy gets the new page, not the browser's old copy."""
+    response = client.get(path)
+    assert response.status_code == 200
+    assert response.headers["cache-control"] == "no-cache"

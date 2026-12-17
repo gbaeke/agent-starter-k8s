@@ -145,15 +145,20 @@ def store(request: Request) -> Store:
     return request.app.state.store
 
 
+# The browser asks again on every load (a cheap 304 while nothing changed), so a normal reload after a deploy
+# gets the new page; without it Chrome reuses its copy for a while.
+PAGE_HEADERS = {"Cache-Control": "no-cache"}
+
+
 @app.get("/", include_in_schema=False)
 async def index() -> FileResponse:
-    return FileResponse(STATIC / "index.html")
+    return FileResponse(STATIC / "index.html", headers=PAGE_HEADERS)
 
 
 @app.get("/how", include_in_schema=False)
 async def how_it_works() -> FileResponse:
     """The second page: how the agent, its services and its databases work together."""
-    return FileResponse(STATIC / "how.html")
+    return FileResponse(STATIC / "how.html", headers=PAGE_HEADERS)
 
 
 @app.get("/healthz", include_in_schema=False)
