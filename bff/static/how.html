@@ -89,6 +89,7 @@
   <nav aria-label="Sections">
     <a href="#components">Components</a>
     <a href="#turn">One turn</a>
+    <a href="#cards">Cards</a>
     <a href="#state">State</a>
     <a href="#cleanup">Cleanup</a>
     <a href="#telemetry">Telemetry</a>
@@ -295,6 +296,81 @@
     </ul>
   </section>
 
+  <!-- 2b. Cards (spike/a2ui) -->
+  <section id="cards">
+    <h2>Cards: tool results as A2UI</h2>
+    <p>A <code>get_weather</code> result also shows as a forecast card above the answer, built with
+      <a href="https://a2ui.org">A2UI</a> v1.0. No code travels: the agent sends a description of the card in JSON
+      (components from a catalog the page trusts, plus data), and the page draws it with the A2UI renderer's components.
+      The model never writes the card. The agent fills a fixed template from its config folder with the tool's result.</p>
+    <figure>
+      <svg viewBox="0 0 1000 520" role="img" aria-label="Sequence: the browser approves, the BFF sends the A2A message with the A2UI renderer capabilities, the agent adds the card note to the prompt, calls get_weather, fills the template and sends an A2A artifact of type application/a2ui+json; the BFF passes it to the browser, which draws the card; the answer streams without a table. A click on the card sends its userMessage with the A2UI action as a new turn.">
+        <defs>
+          <marker id="c2-q" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="m-q" d="M0,0 L10,5 L0,10 z"/></marker>
+          <marker id="c2-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="m-a" d="M0,0 L10,5 L0,10 z"/></marker>
+          <marker id="c2-w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="m-w" d="M0,0 L10,5 L0,10 z"/></marker>
+        </defs>
+
+        <!-- participants -->
+        <rect class="box" x="40" y="16" width="140" height="36" rx="8"/><text class="t" x="110" y="39" text-anchor="middle">Browser</text>
+        <rect class="box acc" x="300" y="16" width="140" height="36" rx="8"/><text class="t" x="370" y="39" text-anchor="middle">BFF</text>
+        <rect class="box acc" x="560" y="16" width="140" height="36" rx="8"/><text class="t" x="630" y="39" text-anchor="middle">Agent</text>
+        <rect class="box acc" x="820" y="16" width="140" height="36" rx="8"/><text class="t" x="890" y="39" text-anchor="middle">MCP tool</text>
+        <line class="life" x1="110" y1="52" x2="110" y2="510"/>
+        <line class="life" x1="370" y1="52" x2="370" y2="510"/>
+        <line class="life" x1="630" y1="52" x2="630" y2="510"/>
+        <line class="life" x1="890" y1="52" x2="890" y2="510"/>
+
+        <!-- the approved half of a turn -->
+        <line class="wire wait" x1="110" y1="90" x2="368" y2="90" marker-end="url(#c2-w)"/>
+        <text class="lbl wait" x="240" y="83" text-anchor="middle">POST "approve"</text>
+        <line class="wire acc" x1="370" y1="122" x2="628" y2="122" marker-end="url(#c2-a)"/>
+        <text class="lbl" x="500" y="115" text-anchor="middle">message + a2uiRendererCapabilities</text>
+        <polyline class="wire" points="630,146 656,146 656,162 632,162" marker-end="url(#c2-q)"/>
+        <text class="lbl" x="664" y="158">prompt: "the user sees a card"</text>
+        <line class="wire acc" x1="630" y1="194" x2="888" y2="194" marker-end="url(#c2-a)"/>
+        <text class="lbl" x="760" y="187" text-anchor="middle">get_weather(location, days)</text>
+        <line class="wire back" x1="890" y1="226" x2="632" y2="226" marker-end="url(#c2-q)"/>
+        <text class="lbl" x="760" y="219" text-anchor="middle">forecast as structured JSON</text>
+        <polyline class="wire" points="630,250 656,250 656,266 632,266" marker-end="url(#c2-q)"/>
+        <text class="lbl" x="664" y="262">fills ui/forecast.json</text>
+        <line class="wire acc back" x1="630" y1="302" x2="372" y2="302" marker-end="url(#c2-a)"/>
+        <text class="lbl acc" x="500" y="295" text-anchor="middle">artifact · application/a2ui+json</text>
+        <text class="s" x="500" y="318" text-anchor="middle">createSurface, components, data model</text>
+        <line class="wire acc back" x1="370" y1="346" x2="112" y2="346" marker-end="url(#c2-a)"/>
+        <text class="lbl acc" x="240" y="339" text-anchor="middle">SSE a2ui → renderer draws it</text>
+        <line class="wire back" x1="630" y1="378" x2="372" y2="378" marker-end="url(#c2-q)"/>
+        <text class="lbl" x="500" y="371" text-anchor="middle">answer chunks, without a table</text>
+        <line class="wire back" x1="370" y1="378" x2="112" y2="378" marker-end="url(#c2-q)"/>
+        <text class="lbl" x="240" y="371" text-anchor="middle">SSE tokens</text>
+
+        <rect class="band" x="20" y="398" width="960" height="34" rx="8"/>
+        <text class="band-t" x="500" y="420" text-anchor="middle">You click "Ask for the full week" on the card: its userMessage becomes your message.</text>
+
+        <!-- the click -->
+        <line class="wire acc" x1="110" y1="462" x2="368" y2="462" marker-end="url(#c2-a)"/>
+        <text class="lbl" x="240" y="455" text-anchor="middle">POST text + A2UI action</text>
+        <line class="wire acc" x1="370" y1="494" x2="628" y2="494" marker-end="url(#c2-a)"/>
+        <text class="lbl" x="500" y="487" text-anchor="middle">message + action data part: a new turn</text>
+      </svg>
+      <figcaption>Blue marks the card's path. The card is two A2UI pieces: the template's components (Card, Row,
+        Column, List, Text, Button from the basic catalog) and a data model, which is the tool's result as it comes.
+        The template binds to it, e.g. <code>{"@path": "/location/name"}</code>.</figcaption>
+    </figure>
+    <ul>
+      <li><b>The page says, in every message, that it draws A2UI.</b> That's the A2UI extension for A2A: the message
+        metadata lists the catalogs the page can draw. Only then does the agent send a card, and only then does it tell
+        the model that you see one. The CLI doesn't say so, so it gets a plain answer.</li>
+      <li><b>The card is config, not code.</b> <code>agent.toml</code> maps <code>get_weather</code> to
+        <code>ui/forecast.json</code> in the agent's folder. A new card is a new template file.</li>
+      <li><b>The page uses the official renderer,</b> <code>@a2ui/web_core</code> and <code>@a2ui/lit</code>, loaded
+        as ES modules from esm.sh the first time a card appears, without a build step. The card itself brings no code,
+        so it needs no sandbox.</li>
+      <li><b>The BFF keeps each card with the answer,</b> so a reopened chat draws it again without the agent or the
+        MCP server.</li>
+    </ul>
+  </section>
+
   <!-- 3. Task lifecycle -->
   <section id="tasks">
     <h2>The life of an A2A task</h2>
@@ -343,6 +419,7 @@
           <tr><td>A2A tasks</td><td><code>weather_agent</code> · <code>a2a_tasks</code></td><td>A2A task store</td><td>each task's state, history and answer, for any replica to read</td></tr>
           <tr><td>Chats</td><td><code>weather_bff</code> · <code>chats</code></td><td>BFF</td><td>owner (browser cookie), title, pending approval, <i>answering</i> mark, last activity</td></tr>
           <tr><td>What the chat shows</td><td><code>weather_bff</code> · <code>chat_messages</code></td><td>BFF</td><td>your messages, answers with their steps, approval cards and errors</td></tr>
+          <tr><td>Forecast cards</td><td><code>weather_bff</code> · <code>chat_messages.data</code></td><td>BFF</td><td>the A2UI messages of each card, next to the answer's steps, so a reopened chat draws them again</td></tr>
         </tbody>
       </table>
     </div>
