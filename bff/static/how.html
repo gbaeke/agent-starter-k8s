@@ -89,6 +89,7 @@
   <nav aria-label="Sections">
     <a href="#components">Components</a>
     <a href="#turn">One turn</a>
+    <a href="#cards">Cards</a>
     <a href="#state">State</a>
     <a href="#cleanup">Cleanup</a>
     <a href="#telemetry">Telemetry</a>
@@ -295,6 +296,89 @@
     </ul>
   </section>
 
+  <!-- 2b. Cards (spike/mcp-apps) -->
+  <section id="cards">
+    <h2>Cards: tool results as MCP Apps</h2>
+    <p>A <code>get_weather</code> result also shows as a forecast card above the answer, built with
+      <a href="https://github.com/modelcontextprotocol/ext-apps">MCP Apps</a>, the MCP extension that ChatGPT, Claude
+      and VS Code use for UI. The MCP server owns the card: next to its tool it serves an HTML page at
+      <code>ui://weather/forecast.html</code>, and the tool points at it. In ChatGPT one program shows it. Here the
+      agent passes it on, and the chat page is the host that shows it.</p>
+    <figure>
+      <svg viewBox="0 0 1000 560" role="img" aria-label="Sequence: at start-up the agent reads the card's HTML from the MCP server. In a turn the agent calls get_weather, then sends an A2A artifact named app with the HTML, the tool's input and its result; the BFF passes it to the browser, which loads the HTML into a sandboxed iframe and talks to it with JSON-RPC messages: ui/initialize, tool-input, tool-result and size-changed. A click on the card sends ui/message, which the browser posts as your message.">
+        <defs>
+          <marker id="c1-q" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="m-q" d="M0,0 L10,5 L0,10 z"/></marker>
+          <marker id="c1-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="m-a" d="M0,0 L10,5 L0,10 z"/></marker>
+        </defs>
+
+        <!-- participants -->
+        <rect class="box" x="30" y="16" width="120" height="36" rx="8"/><text class="t" x="90" y="39" text-anchor="middle">Card (iframe)</text>
+        <rect class="box" x="230" y="16" width="120" height="36" rx="8"/><text class="t" x="290" y="39" text-anchor="middle">Browser</text>
+        <rect class="box acc" x="430" y="16" width="120" height="36" rx="8"/><text class="t" x="490" y="39" text-anchor="middle">BFF</text>
+        <rect class="box acc" x="630" y="16" width="120" height="36" rx="8"/><text class="t" x="690" y="39" text-anchor="middle">Agent</text>
+        <rect class="box acc" x="830" y="16" width="120" height="36" rx="8"/><text class="t" x="890" y="39" text-anchor="middle">MCP tool</text>
+        <line class="life" x1="90" y1="52" x2="90" y2="550"/>
+        <line class="life" x1="290" y1="52" x2="290" y2="550"/>
+        <line class="life" x1="490" y1="52" x2="490" y2="550"/>
+        <line class="life" x1="690" y1="52" x2="690" y2="550"/>
+        <line class="life" x1="890" y1="52" x2="890" y2="550"/>
+
+        <!-- at start-up -->
+        <line class="wire" x1="690" y1="90" x2="888" y2="90" marker-end="url(#c1-q)"/>
+        <text class="lbl" x="790" y="83" text-anchor="middle">start-up: resources/read</text>
+        <line class="wire back" x1="890" y1="122" x2="692" y2="122" marker-end="url(#c1-q)"/>
+        <text class="lbl" x="790" y="115" text-anchor="middle">forecast.html</text>
+
+        <!-- the approved half of a turn -->
+        <line class="wire acc" x1="690" y1="162" x2="888" y2="162" marker-end="url(#c1-a)"/>
+        <text class="lbl" x="790" y="155" text-anchor="middle">get_weather(location, days)</text>
+        <line class="wire back" x1="890" y1="194" x2="692" y2="194" marker-end="url(#c1-q)"/>
+        <text class="lbl" x="790" y="187" text-anchor="middle">forecast as structured JSON</text>
+        <line class="wire acc back" x1="690" y1="234" x2="492" y2="234" marker-end="url(#c1-a)"/>
+        <text class="lbl acc" x="590" y="227" text-anchor="middle">artifact "app"</text>
+        <text class="s" x="590" y="250" text-anchor="middle">HTML, input, result</text>
+        <line class="wire acc back" x1="490" y1="278" x2="292" y2="278" marker-end="url(#c1-a)"/>
+        <text class="lbl acc" x="390" y="271" text-anchor="middle">SSE app</text>
+        <line class="wire acc" x1="290" y1="310" x2="92" y2="310" marker-end="url(#c1-a)"/>
+        <text class="lbl" x="190" y="303" text-anchor="middle">loads the HTML</text>
+        <line class="wire" x1="90" y1="342" x2="288" y2="342" marker-end="url(#c1-q)"/>
+        <text class="lbl" x="190" y="335" text-anchor="middle">ui/initialize</text>
+        <line class="wire" x1="290" y1="374" x2="92" y2="374" marker-end="url(#c1-q)"/>
+        <text class="lbl" x="190" y="367" text-anchor="middle">tool-input, tool-result</text>
+        <line class="wire" x1="90" y1="406" x2="288" y2="406" marker-end="url(#c1-q)"/>
+        <text class="lbl" x="190" y="399" text-anchor="middle">size-changed</text>
+        <line class="wire back" x1="690" y1="438" x2="492" y2="438" marker-end="url(#c1-q)"/>
+        <text class="lbl" x="590" y="431" text-anchor="middle">answer chunks</text>
+        <line class="wire back" x1="490" y1="438" x2="292" y2="438" marker-end="url(#c1-q)"/>
+        <text class="lbl" x="390" y="431" text-anchor="middle">SSE tokens</text>
+
+        <rect class="band" x="20" y="458" width="960" height="34" rx="8"/>
+        <text class="band-t" x="500" y="480" text-anchor="middle">You click "Ask for the full week" on the card: the card asks the page to post a message.</text>
+
+        <!-- the click -->
+        <line class="wire acc" x1="90" y1="522" x2="288" y2="522" marker-end="url(#c1-a)"/>
+        <text class="lbl" x="190" y="515" text-anchor="middle">ui/message</text>
+        <line class="wire acc" x1="290" y1="522" x2="488" y2="522" marker-end="url(#c1-a)"/>
+        <text class="lbl" x="390" y="515" text-anchor="middle">POST as your message</text>
+      </svg>
+      <figcaption>Blue marks the card's path. The browser and the card talk with small JSON-RPC messages over
+        <code>postMessage</code>. The card says hello, the browser hands it the tool's arguments and result, and the card
+        draws itself and reports its height.</figcaption>
+    </figure>
+    <ul>
+      <li><b>The card's look belongs to the MCP server.</b> Change <code>mcp-weather/ui/forecast.html</code> and no
+        other service changes. The same card also works in other MCP hosts.</li>
+      <li><b>The card runs in a locked-down frame:</b> its own origin, scripts only, and a security policy that blocks
+        every network request. It can't read this page, its cookies or the BFF's API.</li>
+      <li><b>The BFF never talks to the MCP server.</b> The agent is the MCP client. It reads the HTML once at start-up
+        and sends it along with every result.</li>
+      <li><b>The BFF keeps each card with the answer,</b> so a reopened chat shows it again without the agent or the
+        MCP server.</li>
+      <li><b>The answer still repeats the numbers.</b> Nothing in A2A tells the agent that the page shows cards, so the
+        model writes its usual table under the card.</li>
+    </ul>
+  </section>
+
   <!-- 3. Task lifecycle -->
   <section id="tasks">
     <h2>The life of an A2A task</h2>
@@ -343,6 +427,7 @@
           <tr><td>A2A tasks</td><td><code>weather_agent</code> · <code>a2a_tasks</code></td><td>A2A task store</td><td>each task's state, history and answer, for any replica to read</td></tr>
           <tr><td>Chats</td><td><code>weather_bff</code> · <code>chats</code></td><td>BFF</td><td>owner (browser cookie), title, pending approval, <i>answering</i> mark, last activity</td></tr>
           <tr><td>What the chat shows</td><td><code>weather_bff</code> · <code>chat_messages</code></td><td>BFF</td><td>your messages, answers with their steps, approval cards and errors</td></tr>
+          <tr><td>Forecast cards</td><td><code>weather_bff</code> · <code>chat_messages.data</code></td><td>BFF</td><td>each card's HTML with the tool's input and result, next to the answer's steps, so a reopened chat shows it again</td></tr>
         </tbody>
       </table>
     </div>
