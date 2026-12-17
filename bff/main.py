@@ -14,7 +14,8 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
-from starlette.middleware.base import BaseHTTPMiddleware
+from starlette.datastructures import Headers
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 import stream
 from common import a2a_client
@@ -67,14 +68,45 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="Weather BFF", lifespan=lifespan, docs_url=None, redoc_url=None)
 
 
-class BodyLimit(BaseHTTPMiddleware):
-    """Reject oversized request bodies before they are read."""
+class BodyLimit:
+    """Reads the request body before the app does, counting the bytes as they arrive: a body over MAX_BODY_BYTES
+    is rejected whether or not it declares a Content-Length (chunked). The app then gets the body unchanged."""
 
-    async def dispatch(self, request: Request, call_next):
-        length = request.headers.get("content-length", "0")
-        if not length.isdigit() or int(length) > MAX_BODY_BYTES:
-            return await on_app_error(request, InvalidInput("The request is too large."))
-        return await call_next(request)
+    def __init__(self, app: ASGIApp):
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+        body = await _read_body(scope, receive)
+        if body is None:
+            response = JSONResponse({"error": InvalidInput("The request is too large.").to_dict()}, status_code=400)
+            return await response(scope, receive, send)
+        replayed = False
+
+        async def replay() -> Message:
+            nonlocal replayed
+            if replayed:
+                return await receive()  # after the body: e.g. the client leaving during a stream
+            replayed = True
+            return {"type": "http.request", "body": body, "more_body": False}
+
+        await self.app(scope, replay, send)
+
+
+async def _read_body(scope: Scope, receive: Receive) -> bytes | None:
+    """The whole body, or None when it is (or says it is) larger than MAX_BODY_BYTES."""
+    length = Headers(scope=scope).get("content-length", "0")
+    if not length.isdigit() or int(length) > MAX_BODY_BYTES:
+        return None
+    body, more = b"", True
+    while more:
+        message = await receive()
+        body += message.get("body", b"")
+        if len(body) > MAX_BODY_BYTES:
+            return None
+        more = message["type"] == "http.request" and message.get("more_body", False)
+    return body
 
 
 app.add_middleware(OwnerCookie, secure=SETTINGS.cookie_secure)

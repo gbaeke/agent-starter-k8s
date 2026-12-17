@@ -369,13 +369,13 @@ async function send(text, decision = false) {
   if (!decision) { $("text").value = ""; grow(); userRow(text); }
   setBusy(true);
   const view = agentBubble([], "", true);
-  let full = "", ended = false;
+  let full = "", ended = false, failed = false;
   const handlers = {
     status: ev => view.add(ev.text, ev.step),
     app: ev => view.app(ev),
     token: ev => { if (!full) view.writing(); full += ev.text; view.answer.innerHTML = md(full); scrollDown(); },
     approval: ev => { ended = true; view.close(); if (!full && !view.count) view.bubble.closest(".row").remove(); approvalCard(ev.text, ev); },
-    error: ev => { ended = true; view.close(); view.answer.insertAdjacentHTML("beforeend", errorHtml(ev.message)); },
+    error: ev => { ended = failed = true; view.close(); view.answer.insertAdjacentHTML("beforeend", errorHtml(ev.message)); },
     done: () => { ended = true; view.close(); },
   };
   try {
@@ -383,10 +383,11 @@ async function send(text, decision = false) {
       method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text }) });
     await readEvents(res, ev => (handlers[ev.type] || (() => {}))(ev));
   } catch (err) {
-    ended = true; view.close(); view.answer.innerHTML = errorHtml(err.message);
+    ended = failed = true; view.close(); view.answer.innerHTML = errorHtml(err.message);
   }
-  if (!ended) { view.close(); view.answer.innerHTML = errorHtml(`No answer from the agent. Check kubectl logs deploy/${AGENT.service} -n weather.`); }
+  if (!ended) { failed = true; view.close(); view.answer.innerHTML = errorHtml(`No answer from the agent. Check kubectl logs deploy/${AGENT.service} -n weather.`); }
   setBusy(false);
+  if (decision && failed) return openChat(current);  // the card may wait again if the agent never got the decision
   loadChats();
 }
 

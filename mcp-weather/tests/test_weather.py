@@ -86,3 +86,28 @@ def test_parse_location_accepts_international_names():
     assert weather.parse_location("  São Paulo,  Brazil ") == ("São Paulo", "Brazil")
     assert weather.parse_location("Saint-Étienne") == ("Saint-Étienne", None)
     assert weather.parse_location("東京") == ("東京", None)
+
+
+@respx.mock
+async def test_uneven_daily_columns_are_an_upstream_error(http):
+    respx.get(weather.GEOCODE_URL).respond(json={"results": [ANTWERP]})
+    broken = FORECAST | {"daily": FORECAST["daily"] | {"temperature_2m_max": [7.0]}}
+    respx.get(weather.FORECAST_URL).respond(json=broken)
+    with pytest.raises(UpstreamError):
+        await weather.get_weather(http, "Antwerp", 2)
+
+
+@respx.mock
+async def test_a_missing_daily_column_is_none_every_day(http):
+    respx.get(weather.GEOCODE_URL).respond(json={"results": [ANTWERP]})
+    daily = {k: v for k, v in FORECAST["daily"].items() if k != "precipitation_probability_max"}
+    respx.get(weather.FORECAST_URL).respond(json=FORECAST | {"daily": daily})
+    result = await weather.get_weather(http, "Antwerp", 2)
+    assert [d["precipitation_chance_pct"] for d in result["daily"]] == [None, None]
+
+
+@respx.mock
+async def test_a_reply_that_is_not_json_is_an_upstream_error(http):
+    respx.get(weather.GEOCODE_URL).respond(text="<html>maintenance</html>")
+    with pytest.raises(UpstreamError):
+        await weather.get_weather(http, "Antwerp", 2)

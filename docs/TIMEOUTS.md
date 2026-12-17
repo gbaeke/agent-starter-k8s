@@ -41,7 +41,7 @@ the weather service not answering gives a tool error that the model explains to 
 | BFF → agent (the answer stream) | 5 min **of silence** | no | us (`common/a2a_client.py`) |
 | BFF → agent (other calls) | 10 s | no | us |
 | Agent → MCP server (a tool call) | 30 s | no | library default (MCP SDK) |
-| Agent → model | **10 min** | **twice** | library default (openai SDK) |
+| Agent → model | 60 s | once | us (`agent/agent.py`) |
 | Agent or BFF → a free database connection | 30 s | no | library default (psycopg_pool) |
 | A database query | **forever** | no | nobody |
 | A whole turn (one question, start to finish) | **forever** | no | nobody |
@@ -52,12 +52,13 @@ something can run as long as it likes.
 ## The problems
 
 1. **No turn has a time limit.** Nothing stops a question that takes 20 minutes.
-2. **The agent keeps working after the user is gone.** One model call may wait 10 minutes and be tried three
-   times: up to 30 minutes. The BFF gives up after 5. The agent can't be told to stop, so it carries on, spends
-   tokens and saves an answer nobody sees.
-3. **Some waiting times are library defaults.** An upgrade could change them without anyone noticing.
-4. **Retries break our own rule.** The rule is "retry at most once, and only calls that are safe to repeat". The
-   model is retried twice.
+2. **The agent keeps working after the user is gone.** The BFF gives up after 5 minutes of silence, but a turn of
+   many model and tool calls can go on longer. The agent can't be told to stop, so it carries on, spends tokens
+   and saves an answer nobody sees.
+3. **Some waiting times are library defaults** (MCP tool calls, database connections). An upgrade could change
+   them without anyone noticing.
+4. ~~**Retries break our own rule.**~~ Fixed: the model call was retried twice and could wait 10 minutes per try;
+   it now waits 60 s and is retried once (`agent/agent.py`).
 5. **A stuck database query waits forever** and keeps a connection from the pool while it does.
 
 ## Proposal: timeouts that fit inside each other
@@ -82,7 +83,7 @@ What to change:
    reads its numbers from there.
 2. **A time limit per turn** in the agent (`asyncio.timeout` around the turn). When it runs out, the user gets
    "This took too long, please try again."
-3. **Set the model call ourselves**: `timeout` and `max_retries=1` in `init_chat_model`.
+3. ~~**Set the model call ourselves**~~: done, `timeout` and `max_retries=1` in `init_chat_model`.
 4. **Set the MCP tool timeout ourselves** instead of relying on the SDK default.
 5. **A limit per database query** (`statement_timeout`) and an explicit wait for a free connection. On AKS, set
    it per database user in `db-setup` (`ALTER ROLE … SET statement_timeout`), because Azure's built-in PgBouncer
