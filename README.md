@@ -275,6 +275,19 @@ Add `deploy/k8s/overlays/aks/` with the same base and:
 3. Add a Deployment, Service and ConfigMap like `weather/agent.yaml` with `AGENT_CONFIG=agents/<name>`. The code
    doesn't change.
 
+## Spikes: a tool result as a card
+
+Two branches show a `get_weather` result as a forecast card above the answer, each with a different standard.
+They aren't merged; each works end to end on kind, and `make smoke` checks the card.
+
+| Branch | Standard | Who owns the card | Write-up |
+| --- | --- | --- | --- |
+| [`spike/mcp-apps`](https://github.com/gbaeke/agent-starter-k8s/tree/spike/mcp-apps) | [MCP Apps](https://github.com/modelcontextprotocol/ext-apps): HTML served by the MCP server, shown in a sandboxed iframe | the MCP server | [docs/MCP_APPS.md](https://github.com/gbaeke/agent-starter-k8s/blob/spike/mcp-apps/docs/MCP_APPS.md) |
+| [`spike/a2ui`](https://github.com/gbaeke/agent-starter-k8s/tree/spike/a2ui) | [A2UI](https://a2ui.org) v1.0 over A2A: components and data as JSON, drawn by the page's renderer | the agent (a template in its config) | [docs/A2UI.md](https://github.com/gbaeke/agent-starter-k8s/blob/spike/a2ui/docs/A2UI.md) |
+
+The explainer doc compares them in its appendices A and B. To run one, check out its branch and deploy it as
+[CLAUDE.md](CLAUDE.md) describes (build, load, deploy, restart the agent).
+
 ## Not done yet
 
 See [docs/TODO.md](docs/TODO.md): a second agent over A2A, evaluation in Foundry, AKS, NetworkPolicies and a few
