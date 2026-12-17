@@ -7,3 +7,22 @@ See README.md for the architecture and commands.
   changing anything that is deployed.
 - Shared code goes in `libs/common`, never copied between services.
 - Versions are pinned; do not upgrade dependencies as a side effect of another change.
+
+## Switching the live kind cluster to a branch
+
+Spike branches (local, not merged): `spike/mcp-apps` (cards as MCP Apps, see its `docs/MCP_APPS.md`) and
+`spike/a2ui` (cards as A2UI, see its `docs/A2UI.md`). "Switch to spike X" means: deploy that branch to the
+running kind cluster.
+
+```sh
+git checkout <branch>             # commit or stash first; never carry changes across
+make build kind-load deploy       # images of this tree, then apply and wait for the rollout
+kubectl --context kind-weather rollout restart deploy/weather-agent -n weather
+kubectl --context kind-weather rollout status deploy/weather-agent -n weather --timeout=300s
+make smoke
+```
+
+- **Restart the agent after every deploy.** It reads its tools (and MCP Apps Views) once at start-up, and the
+  rollout can start it before the new `weather-mcp`; it then keeps the old tool list.
+- **Tell the user to reload the web UI without the cache** (Ctrl+Shift+R): the browser keeps the old `index.html`.
+- Chats from the other branch stay, but show no card: each branch stores its cards under its own key.
