@@ -28,6 +28,9 @@ warnings.filterwarnings("ignore", category=LangChainBetaWarning)  # langchain.mc
 from langchain.mcp import MCPAdapter  # noqa: E402
 
 log = logging.getLogger("agent")
+# Ours, not the SDK's defaults (10 minutes, two retries): see docs/TIMEOUTS.md. One retry, as CODING_RULES.md §5 says.
+MODEL_TIMEOUT_SECONDS = 60.0
+MODEL_RETRIES = 1
 
 
 @dataclass(frozen=True)
@@ -99,6 +102,8 @@ async def build_agent(config: AgentConfig, model_settings: ModelSettings, checkp
         model_settings.model,
         base_url=model_settings.base_url,
         api_key=model_settings.api_key,
+        timeout=MODEL_TIMEOUT_SECONDS,
+        max_retries=MODEL_RETRIES,
         use_responses_api=True,
         store=False,
         include=["reasoning.encrypted_content"],

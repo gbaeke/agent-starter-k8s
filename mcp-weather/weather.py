@@ -18,6 +18,7 @@ TIMEOUT = httpx.Timeout(5.0, connect=3.0)
 MAX_LOCATION_CHARS = 100
 MAX_DAYS = 7
 GEOCODE_CANDIDATES = 10
+UNREADABLE = "The weather service sent a reply I couldn't read. Please try again in a minute."
 
 # Letters in any script, digits, spaces and the punctuation place names use.
 _LOCATION_CHARS = re.compile(r"^[\w\s,.'’()\-]+$")
@@ -82,7 +83,13 @@ def _json_or_raise(response: httpx.Response) -> dict:
         raise Unavailable("The weather service is having problems. Please try again in a minute.")
     if response.status_code >= 400:
         raise UpstreamError("The weather service rejected the request.", detail=response.text[:200])
-    return response.json()
+    try:
+        data = response.json()
+    except ValueError:
+        data = None
+    if not isinstance(data, dict):
+        raise UpstreamError(UNREADABLE, detail=response.text[:200])
+    return data
 
 
 def pick_place(results: list[dict], qualifier: str | None) -> dict | None:
@@ -105,15 +112,23 @@ async def geocode(http: httpx.AsyncClient, location: str) -> Place:
     return Place(found["name"], found.get("admin1"), found.get("country"), found["latitude"], found["longitude"])
 
 
+_DAILY_COLUMNS = {
+    "code": "weather_code", "max_c": "temperature_2m_max", "min_c": "temperature_2m_min",
+    "precipitation_mm": "precipitation_sum", "precipitation_chance_pct": "precipitation_probability_max",
+    "wind_max_kmh": "wind_speed_10m_max",
+}  # fmt: skip
+
+
 def _daily_rows(daily: dict) -> list[dict]:
-    keys = {
-        "max_c": "temperature_2m_max", "min_c": "temperature_2m_min", "precipitation_mm": "precipitation_sum",
-        "precipitation_chance_pct": "precipitation_probability_max", "wind_max_kmh": "wind_speed_10m_max",
-    }  # fmt: skip
+    """One row per day. A missing column is None on every day; a column of another length is an unusable reply."""
+    dates = daily.get("time") or []
+    columns = {out: daily.get(src) or [None] * len(dates) for out, src in _DAILY_COLUMNS.items()}
+    if not isinstance(dates, list) or any(not isinstance(c, list) or len(c) != len(dates) for c in columns.values()):
+        raise UpstreamError(UNREADABLE, detail="daily columns of different lengths")
+    codes = columns.pop("code")
     return [
-        {"date": day, "summary": describe_code(daily["weather_code"][i])}
-        | {out: (daily.get(src) or [None] * (i + 1))[i] for out, src in keys.items()}
-        for i, day in enumerate(daily.get("time", []))
+        {"date": day, "summary": describe_code(codes[i])} | {out: column[i] for out, column in columns.items()}
+        for i, day in enumerate(dates)
     ]
 
 
