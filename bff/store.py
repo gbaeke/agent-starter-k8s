@@ -38,7 +38,7 @@ CREATE TABLE IF NOT EXISTS chat_messages (
     chat_id UUID NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
     role TEXT NOT NULL CHECK (role IN ('user', 'agent', 'approval', 'error')),
     text TEXT NOT NULL,
-    data JSONB,                          -- agent: {"steps"}; approval: {"action", "actions", "decision"}
+    data JSONB,                          -- agent: {"steps", "apps"}; approval: {"action", "actions", "decision"}
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS chat_messages_chat ON chat_messages (chat_id, id);
@@ -61,6 +61,7 @@ class TurnRecord:
     approval: dict | None = None  # {"text", "action", "actions"}
     error: str | None = None
     pending_task_id: str | None = None
+    apps: tuple[dict, ...] = ()  # MCP Apps Views shown with the answer: {resourceUri, html, tool, input, result}
 
 
 @asynccontextmanager
@@ -176,8 +177,8 @@ class Store:
         """Store the turn and end `answering`. Called only after record_user_message checked the owner in the
         same request. NotFound when the chat is gone (deleted despite the guard, e.g. after 10 minutes)."""
         rows = []
-        if turn.answer or turn.steps:
-            rows.append(("agent", turn.answer, {"steps": list(turn.steps)}))
+        if turn.answer or turn.steps or turn.apps:
+            rows.append(("agent", turn.answer, {"steps": list(turn.steps), "apps": list(turn.apps)}))
         if turn.approval:
             approval = dict(turn.approval)
             rows.append(("approval", approval.pop("text"), approval | {"decision": None}))

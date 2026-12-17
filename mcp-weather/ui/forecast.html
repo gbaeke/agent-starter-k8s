@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Forecast</title>
+<!--
+  MCP Apps View for get_weather (spec 2026-01-26, extension io.modelcontextprotocol/ui).
+  Plain JSON-RPC 2.0 over postMessage, no SDK and no build step: the spec does not require one.
+  The host sends the tool input and result; the View renders them and may post a chat message (ui/message).
+  Data is put in the page with textContent only, never innerHTML.
+-->
+<style>
+  :root {
+    --bg: #ffffff; --sunk: #eef1f5; --line: #dfe4eb; --ink: #18202b; --quiet: #677385; --accent: #2457d6;
+    --sans: "Inter", "Segoe UI", system-ui, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: transparent; }
+  body { font: 14px/1.45 var(--sans); color: var(--ink); }
+  .card { border: 1px solid var(--line); border-radius: 12px; background: var(--bg); padding: 14px 16px; }
+  .head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+  .place { font-weight: 600; font-size: 15px; }
+  .where { color: var(--quiet); font-size: 12px; }
+  .now { display: flex; align-items: center; gap: 14px; margin: 10px 0 12px; }
+  .temp { font-size: 34px; font-weight: 600; line-height: 1; }
+  .now .facts { color: var(--quiet); font-size: 13px; }
+  .now .summary { color: var(--ink); font-weight: 500; text-transform: capitalize; }
+  .days { display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 8px; }
+  .day { background: var(--sunk); border-radius: 10px; padding: 8px 10px; }
+  .day .name { font-weight: 600; font-size: 12px; }
+  .day .sum { color: var(--quiet); font-size: 12px; text-transform: capitalize; min-height: 2.9em; }
+  .day .range { font-weight: 500; }
+  .day .rain { color: var(--accent); font-size: 12px; }
+  .foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 12px; }
+  .src { color: var(--quiet); font-size: 11px; }
+  button { font: inherit; font-size: 13px; border: 1px solid var(--line); background: var(--bg); color: var(--ink);
+           border-radius: 8px; padding: 5px 10px; cursor: pointer; }
+  button:hover { border-color: var(--accent); color: var(--accent); }
+  button:disabled { opacity: .5; cursor: default; }
+  .wait { color: var(--quiet); padding: 6px 2px; }
+</style>
+</head>
+<body>
+<div id="root" class="wait">Loading the forecast…</div>
+<script>
+  "use strict";
+  const PROTOCOL_VERSION = "2026-01-26";
+  let nextId = 1;
+  const pending = new Map();
+  let place = null;
+
+  const send = msg => window.parent.postMessage({ jsonrpc: "2.0", ...msg }, "*");
+  const notify = (method, params) => send({ method, params });
+  function request(method, params) {
+    const id = nextId++;
+    send({ id, method, params });
+    return new Promise((resolve, reject) => pending.set(id, { resolve, reject }));
+  }
+
+  function el(tag, className, text) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined && text !== null) node.textContent = String(text);
+    return node;
+  }
+  const round = v => (typeof v === "number" ? Math.round(v) : "–");
+  const dayName = iso => new Date(iso + "T12:00:00").toLocaleDateString(undefined, { weekday: "short", day: "numeric" });
+
+  function render(data) {
+    const root = document.getElementById("root");
+    root.className = "card";
+    root.replaceChildren();
+    const loc = data.location || {};
+    place = [loc.name, loc.country].filter(Boolean).join(", ");
+
+    const head = el("div", "head");
+    head.append(el("span", "place", loc.name || "Unknown place"),
+                el("span", "where", [loc.admin1, loc.country].filter(Boolean).join(", ")));
+    root.append(head);
+
+    const cur = data.current || {};
+    const now = el("div", "now");
+    const facts = el("div", "facts");
+    facts.append(el("div", "summary", cur.summary),
+                 el("div", null, `Feels like ${round(cur.feels_like_c)}° · wind ${round(cur.wind_kmh)} km/h · humidity ${round(cur.humidity_pct)}%`));
+    now.append(el("div", "temp", `${round(cur.temperature_c)}°`), facts);
+    root.append(now);
+
+    const days = el("div", "days");
+    for (const d of data.daily || []) {
+      const box = el("div", "day");
+      box.append(el("div", "name", dayName(d.date)), el("div", "sum", d.summary),
+                 el("div", "range", `${round(d.min_c)}° / ${round(d.max_c)}°`),
+                 el("div", "rain", `${round(d.precipitation_chance_pct)}% · ${d.precipitation_mm ?? 0} mm`));
+      days.append(box);
+    }
+    root.append(days);
+
+    const foot = el("div", "foot");
+    const week = el("button", null, "Ask for the full week");
+    week.type = "button";
+    week.addEventListener("click", async () => {
+      week.disabled = true;
+      try {
+        await request("ui/message", { role: "user", content: { type: "text", text: `What's the 7-day forecast for ${place}?` } });
+      } catch { week.disabled = false; }
+    });
+    foot.append(el("span", "src", `Data: ${data.source || "Open-Meteo.com"}`), week);
+    root.append(foot);
+  }
+
+  function showError(text) {
+    const root = document.getElementById("root");
+    root.className = "wait";
+    root.textContent = text;
+  }
+
+  const HANDLERS = {
+    "ui/notifications/tool-result": p => (p && p.structuredContent ? render(p.structuredContent) : showError("No forecast data.")),
+    "ui/notifications/tool-cancelled": () => showError("The lookup was cancelled."),
+    "ui/resource-teardown": () => ({}),
+  };
+
+  window.addEventListener("message", event => {
+    if (event.source !== window.parent) return;
+    const msg = event.data;
+    if (!msg || msg.jsonrpc !== "2.0") return;
+    if (msg.method === undefined && pending.has(msg.id)) {  // a response to one of our requests
+      const { resolve, reject } = pending.get(msg.id);
+      pending.delete(msg.id);
+      return msg.error ? reject(msg.error) : resolve(msg.result);
+    }
+    const handler = HANDLERS[msg.method];
+    const result = handler ? handler(msg.params) : undefined;
+    if (msg.id !== undefined) {  // a request: always answer
+      send(handler ? { id: msg.id, result: result || {} } : { id: msg.id, error: { code: -32601, message: "Method not found" } });
+    }
+  });
+
+  // The host sizes the frame from these (containerDimensions with a maxHeight).
+  new ResizeObserver(() => notify("ui/notifications/size-changed", {
+    width: document.documentElement.scrollWidth, height: document.documentElement.scrollHeight,
+  })).observe(document.documentElement);
+
+  request("ui/initialize", {
+    protocolVersion: PROTOCOL_VERSION,
+    clientInfo: { name: "weather-forecast-view", version: "0.1.0" },
+    appCapabilities: { availableDisplayModes: ["inline"] },
+  }).then(() => notify("ui/notifications/initialized", {}))
+    .catch(() => showError("The host did not accept this view."));
+</script>
+</body>
+</html>

@@ -48,6 +48,7 @@ async def one_run(card) -> bool:
     ok = check(approved.kind == "completed" and approved.task_id == asked.task_id, "approved task completes")
     ok &= check(any("Got the weather" in p for p in approved.progress), "tool ran and returned")
     ok &= check(bool(approved.answer), "streams an answer")
+    ok &= check("ui://weather/forecast.html" in approved.apps, "sends the forecast View (MCP Apps)")
     follow = await run_turn(card, ctx, FOLLOW_UP)
     report("follow-up (same context)", follow)
     return ok & check(follow.kind == "completed" and "antwerp" in follow.answer.lower(), "remembers the conversation")

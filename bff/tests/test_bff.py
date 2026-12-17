@@ -42,6 +42,20 @@ def test_to_sse_tracks_state():
     assert record.answer == "Sun" and record.steps == ("Thinking…",) and record.pending_task_id == "t1"
 
 
+def test_to_sse_passes_app_views_on_and_keeps_them():
+    state = TurnState()
+    view = {
+        "resourceUri": "ui://weather/forecast.html",
+        "html": "<p>",
+        "tool": "get_weather",
+        "input": {},
+        "result": {},
+    }
+    event = parse(to_sse(AgentEvent("app", data=view), state))
+    assert event == {"type": "app", **view}
+    assert state.record().apps == (view,)
+
+
 def test_to_sse_failed_raises_user_message():
     with pytest.raises(UpstreamError, match="model is busy"):
         to_sse(AgentEvent("failed", "The language model is busy."), TurnState())

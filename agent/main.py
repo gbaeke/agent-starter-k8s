@@ -149,7 +149,7 @@ async def main() -> None:
         card = agent_card(config, settings)
         task_store = DatabaseTaskStore(stores.engine, table_name=threads.TASK_TABLE)
         handler = DefaultRequestHandler(
-            agent_executor=DeepAgentExecutor(agent, config), task_store=task_store, agent_card=card
+            agent_executor=DeepAgentExecutor(agent.graph, config, agent.views), task_store=task_store, agent_card=card
         )
         app = build_app(handler, card, stores)
         server = uvicorn.Server(uvicorn.Config(app, host="0.0.0.0", port=settings.port, log_level="warning"))

@@ -5,6 +5,7 @@ Install with the `a2a` extra. The agent's protobuf stream events are reduced to
 
   status          progress text (+ `data` with the step, e.g. a tool call)
   token           a chunk of the answer
+  app             an MCP Apps View to render (`data` = {resourceUri, html, tool, input, result})
   input_required  the agent waits for an approval (`data` = {tool, args})
   failed          the task failed (`text` is the user message)
   completed       the turn is done
@@ -28,7 +29,8 @@ STREAM_TIMEOUT = httpx.Timeout(10.0, read=300.0)
 CARD_TIMEOUT = httpx.Timeout(10.0)
 DELETE_TIMEOUT = httpx.Timeout(10.0)
 
-Kind = Literal["status", "token", "input_required", "failed", "completed"]
+Kind = Literal["status", "token", "app", "input_required", "failed", "completed"]
+APP_ARTIFACT = "app"  # the agent's artifact name for an MCP Apps View (agent/apps.py)
 _KINDS: dict[int, Kind] = {
     TaskState.TASK_STATE_WORKING: "status",
     TaskState.TASK_STATE_INPUT_REQUIRED: "input_required",
@@ -56,10 +58,19 @@ def _plain(value: Any) -> Any:
     return int(value) if isinstance(value, float) and value.is_integer() else value
 
 
+def _data(parts) -> dict:
+    """The first data part as a plain dict, or {}."""
+    data = next((MessageToDict(p)["data"] for p in parts if p.HasField("data")), {})
+    return _plain(data) if isinstance(data, dict) else {}
+
+
 def to_event(event: StreamResponse) -> AgentEvent | None:
     """Reduce one A2A stream event to an AgentEvent, or None if the UI doesn't need it."""
     if event.HasField("artifact_update"):
-        return AgentEvent("token", "".join(get_text_parts(event.artifact_update.artifact.parts)))
+        artifact = event.artifact_update.artifact
+        if artifact.name == APP_ARTIFACT:
+            return AgentEvent("app", data=_data(artifact.parts))
+        return AgentEvent("token", "".join(get_text_parts(artifact.parts)))
     if not event.HasField("status_update"):
         return None
     update = event.status_update
@@ -68,8 +79,7 @@ def to_event(event: StreamResponse) -> AgentEvent | None:
     text = "".join(get_text_parts(parts))
     if kind is None or (kind == "status" and not text):
         return None
-    data = next((MessageToDict(p)["data"] for p in parts if p.HasField("data")), {})
-    return AgentEvent(kind, text, update.task_id, _plain(data) if isinstance(data, dict) else {})
+    return AgentEvent(kind, text, update.task_id, _data(parts))
 
 
 def _classify(exc: BaseException, agent: str) -> AppError | None:

@@ -3,6 +3,7 @@
   A2A contextId        ->  LangGraph thread_id (the conversation)
   WORKING + message    <-  progress steps (text part + data part with the step)
   streamed artifact    <-  model tokens
+  "app" artifact       <-  a tool result whose tool has an MCP Apps View (apps.py)
   INPUT_REQUIRED       <-  human-in-the-loop interrupt (approve / reject the tool calls)
   FAILED + message     <-  any error, as a message for the user (common.errors)
 
@@ -25,10 +26,11 @@ from langgraph.types import Command
 
 import known_errors
 from agent import AgentConfig
+from apps import APP_ARTIFACT, AppView, app_cards
 from common.approvals import is_approval
 from common.errors import InvalidInput, as_app_error
 from common.validation import MAX_MESSAGE_CHARS, clean_text
-from progress import THINKING, Step, StepTracker, fill
+from progress import THINKING, Step, StepTracker, fill, messages_in
 
 log = logging.getLogger("executor")
 
@@ -76,9 +78,10 @@ class AnswerBuffer:
 
 
 class DeepAgentExecutor(AgentExecutor):
-    def __init__(self, agent, config: AgentConfig):
+    def __init__(self, agent, config: AgentConfig, views: dict[str, AppView] | None = None):
         self.agent = agent
         self.config = config
+        self.views = views or {}
 
     async def execute(self, context: RequestContext, event_queue: EventQueue) -> None:
         task = context.current_task
@@ -140,6 +143,9 @@ class DeepAgentExecutor(AgentExecutor):
             for step in tracker.steps(data):
                 await answer.flush()  # keep text and steps in the order they happened
                 await self._report(updater, step)
+            for card in app_cards(messages_in(data), self.views, tracker.args_by_call):
+                await answer.flush()
+                await updater.add_artifact([new_data_part(card)], name=APP_ARTIFACT)
         await answer.flush()
 
     async def _report(self, updater: TaskUpdater, step: Step) -> None:

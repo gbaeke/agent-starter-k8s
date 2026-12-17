@@ -145,6 +145,11 @@
   .steps li.fail { color: var(--danger); }
   .steps code { font: 500 12px var(--mono); background: var(--code-bg); padding: 0 5px; border-radius: 4px; }
   .approval .call + .call { margin-top: 8px; }
+
+  /* MCP Apps Views: each in its own sandboxed iframe, sized by the View (up to APP_MAX_HEIGHT) */
+  .apps:empty { display: none; }
+  .apps { display: flex; flex-direction: column; gap: 10px; margin: 0 0 10px; }
+  .app-frame { display: block; width: 100%; height: 160px; border: 0; background: transparent; color-scheme: light; }
 </style>
 </head>
 <body>
@@ -250,12 +255,13 @@ function stepItem(text, step = {}) {
 
 // An agent answer: a step list above the Markdown answer. The list starts closed: while working,
 // the summary line with the spinner shows the current step, and the full list is one click away.
-function agentBubble(steps = [], answer = "", working = false) {
+function agentBubble(steps = [], answer = "", working = false, apps = []) {
   const bubble = addRow("agent", `<details class="steps"><summary></summary><ol></ol></details>
-    <div class="answer md">${md(answer)}</div>`);
+    <div class="apps"></div><div class="answer md">${md(answer)}</div>`);
   const view = {
     bubble, count: 0, ol: bubble.querySelector("ol"), details: bubble.querySelector("details"),
     summary: bubble.querySelector("summary"), answer: bubble.querySelector(".answer"),
+    app(appView) { mountApp(bubble.querySelector(".apps"), appView); scrollDown(); },
     // The line next to the spinner says what happens now: a finished step ("Got the weather…") means
     // the agent moves on, so it shows "Writing the answer…" instead of a past-tense step.
     add(text, step = {}) { this.ol.appendChild(stepItem(text, step)); this.count++;
@@ -265,6 +271,7 @@ function agentBubble(steps = [], answer = "", working = false) {
     close() { working = false; this.details.open = false; this.details.hidden = !this.count; this.label(`${this.count} step${this.count === 1 ? "" : "s"}`); },
   };
   steps.forEach(text => view.add(text));
+  apps.forEach(a => view.app(a));
   if (working) view.label("Sending…", true); else view.close();
   return view;
 }
@@ -303,7 +310,7 @@ async function newChat() {
 
 const RENDER = {
   user: m => userRow(m.text),
-  agent: m => agentBubble(m.data?.steps || [], m.text),
+  agent: m => agentBubble(m.data?.steps || [], m.text, false, m.data?.apps || []),
   approval: m => approvalCard(m.text, m.data || {}, m.data?.decision),  // decided, or still open
   error: m => addRow("agent", errorHtml(m.text)),
 };
@@ -365,6 +372,7 @@ async function send(text, decision = false) {
   let full = "", ended = false;
   const handlers = {
     status: ev => view.add(ev.text, ev.step),
+    app: ev => view.app(ev),
     token: ev => { if (!full) view.writing(); full += ev.text; view.answer.innerHTML = md(full); scrollDown(); },
     approval: ev => { ended = true; view.close(); if (!full && !view.count) view.bubble.closest(".row").remove(); approvalCard(ev.text, ev); },
     error: ev => { ended = true; view.close(); view.answer.insertAdjacentHTML("beforeend", errorHtml(ev.message)); },
@@ -402,6 +410,96 @@ function approvalCard(text, data, decision) {
     card.querySelector(".approval").classList.add("done");
     send(approve ? "approve" : "Rejected by the user.", true);
   }));
+}
+
+// --- MCP Apps host (extension io.modelcontextprotocol/ui, spec 2026-01-26) ------------------
+// A tool with a UI comes back as an `app` event: the View's HTML plus the tool's input and result.
+// This page is the host: it runs the View in an iframe and answers its JSON-RPC messages (postMessage).
+//
+// Isolation, spike version: srcdoc + sandbox="allow-scripts" WITHOUT allow-same-origin gives the View
+// an opaque origin, so it can't read this page, its cookies or call /api. A CSP meta tag, injected
+// before the View's own markup, blocks every network request (the forecast View needs none).
+// The spec asks web hosts for a sandbox proxy iframe on a separate origin instead; see docs/MCP_APPS.md.
+const APP_PROTOCOL = "2026-01-26";
+const APP_MAX_HEIGHT = 640;
+const APP_CSP = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; " +
+  "media-src data:; font-src data:; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'";
+const appFrames = new Map();  // the View's window -> its message handler
+
+window.addEventListener("message", e => { const handle = appFrames.get(e.source); if (handle) handle(e.data); });
+
+function withCsp(html) {
+  const meta = `<meta http-equiv="Content-Security-Policy" content="${APP_CSP}">`;
+  const head = /<head[^>]*>/i.exec(html);
+  return head ? html.slice(0, head.index + head[0].length) + meta + html.slice(head.index + head[0].length) : meta + html;
+}
+
+// ui/message content is one text block (or a list of them); the text becomes a normal user message.
+function messageText(content) {
+  const blocks = Array.isArray(content) ? content : [content];
+  return blocks.filter(b => b && b.type === "text").map(b => String(b.text)).join("\n").trim().slice(0, AGENT.max_chars);
+}
+
+function appError(code, message) { return Object.assign(new Error(message), { code }); }
+
+function mountApp(container, appView) {
+  for (const [win, handle] of appFrames) if (!handle.frame.isConnected) appFrames.delete(win);  // chat re-rendered
+  const frame = document.createElement("iframe");
+  frame.className = "app-frame";
+  frame.setAttribute("sandbox", "allow-scripts");
+  frame.setAttribute("title", `${appView.tool || "Tool"} view`);
+  frame.referrerPolicy = "no-referrer";
+  frame.srcdoc = withCsp(String(appView.html || ""));
+  container.appendChild(frame);
+  const post = msg => frame.contentWindow?.postMessage({ jsonrpc: "2.0", ...msg }, "*");  // opaque origin: "*" is the only target
+
+  const handlers = {
+    "ui/initialize": () => ({
+      protocolVersion: APP_PROTOCOL,
+      hostInfo: { name: "weather-web", version: "0.1.0" },
+      hostCapabilities: { openLinks: {} },
+      hostContext: {
+        toolInfo: { tool: { name: appView.tool } }, theme: "light", displayMode: "inline", availableDisplayModes: ["inline"],
+        containerDimensions: { maxHeight: APP_MAX_HEIGHT }, platform: "web", locale: navigator.language,
+        timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      },
+    }),
+    "ui/notifications/initialized": () => {
+      post({ method: "ui/notifications/tool-input", params: { arguments: appView.input || {} } });
+      post({ method: "ui/notifications/tool-result", params: appView.result || {} });
+    },
+    "ui/notifications/size-changed": p => { frame.style.height = Math.min(Math.max(Number(p?.height) || 0, 40), APP_MAX_HEIGHT) + "px"; },
+    "ui/message": p => {
+      const text = messageText(p?.content);
+      if (!text) throw appError(-32602, "The message has no text.");
+      if (busy) throw appError(-32000, "The agent is still answering.");
+      setTimeout(() => send(text));
+      return {};
+    },
+    "ui/open-link": p => {
+      const url = new URL(String(p?.url));
+      if (url.protocol !== "https:") throw appError(-32602, "Only https links can be opened.");
+      window.open(url.href, "_blank", "noopener,noreferrer");
+      return {};
+    },
+    "ui/request-display-mode": () => ({ mode: "inline" }),  // this host only shows Views inline
+    "notifications/message": () => {},
+    "ping": () => ({}),
+  };
+
+  const handle = async msg => {
+    if (!msg || msg.jsonrpc !== "2.0" || typeof msg.method !== "string") return;  // the host sends no requests, so no responses
+    const handler = handlers[msg.method];
+    if (msg.id === undefined) { handler?.(msg.params); return; }  // a notification
+    try {
+      if (!handler) throw appError(-32601, "Method not found");
+      post({ id: msg.id, result: (await handler(msg.params)) ?? {} });
+    } catch (err) {
+      post({ id: msg.id, error: { code: err.code ?? -32000, message: err.message || "Request failed" } });
+    }
+  };
+  handle.frame = frame;
+  appFrames.set(frame.contentWindow, handle);
 }
 
 function setBusy(on) { busy = on; $("sendbtn").disabled = on; }

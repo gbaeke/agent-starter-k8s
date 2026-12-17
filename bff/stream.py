@@ -3,6 +3,7 @@
 UI events (JSON in `data:` lines):
   status    {text, step}             progress: what the agent is doing (step = tool call details)
   token     {text}                   a chunk of the answer
+  app       {resourceUri, html, tool, input, result}   an MCP Apps View for the UI to host (agent/apps.py)
   approval  {text, action, actions}  the agent waits for an approval
   error     {code, message}          anything that went wrong, with a message for the user
   done      {}                       the turn is over
@@ -37,11 +38,12 @@ def sse(event_type: str, **payload) -> str:
 class TurnState:
     answer: str = ""
     steps: list[str] = field(default_factory=list)
+    apps: list[dict] = field(default_factory=list)
     approval: dict | None = None
     pending_task_id: str | None = None
 
     def record(self, error: str | None = None) -> TurnRecord:
-        return TurnRecord(self.answer, tuple(self.steps), self.approval, error, self.pending_task_id)
+        return TurnRecord(self.answer, tuple(self.steps), self.approval, error, self.pending_task_id, tuple(self.apps))
 
 
 def to_sse(event: AgentEvent, state: TurnState) -> str:
@@ -49,6 +51,9 @@ def to_sse(event: AgentEvent, state: TurnState) -> str:
     if event.kind == "token":
         state.answer += event.text
         return sse("token", text=event.text)
+    if event.kind == "app":
+        state.apps.append(event.data)
+        return sse("app", **event.data)
     if event.kind == "status":
         state.steps.append(event.text)
         return sse("status", text=event.text, step=event.data)

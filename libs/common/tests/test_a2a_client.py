@@ -45,3 +45,14 @@ def test_token():
     update.artifact.parts.append(new_text_part("Sunny"))
     ev = to_event(StreamResponse(artifact_update=update))
     assert ev is not None and ev.kind == "token" and ev.text == "Sunny"
+
+
+def test_app_artifact_becomes_an_app_event():
+    update = TaskArtifactUpdateEvent(task_id="t1", context_id="c1")
+    update.artifact.name = "app"
+    update.artifact.parts.append(
+        new_data_part({"resourceUri": "ui://weather/forecast.html", "html": "<p>", "input": {"days": 2}})
+    )
+    ev = to_event(StreamResponse(artifact_update=update))
+    assert ev is not None and ev.kind == "app"
+    assert ev.data == {"resourceUri": "ui://weather/forecast.html", "html": "<p>", "input": {"days": 2}}

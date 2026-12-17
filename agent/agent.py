@@ -14,6 +14,7 @@ from pathlib import Path
 
 from deepagents import create_deep_agent
 from deepagents.backends import CompositeBackend, FilesystemBackend, StateBackend
+from fastmcp import Client
 from langchain.agents.middleware import wrap_tool_call
 from langchain.chat_models import init_chat_model
 from langchain_core._api import LangChainBetaWarning
@@ -21,6 +22,7 @@ from langchain_core.messages import ToolMessage
 from langgraph.errors import GraphBubbleUp
 from mcp.shared.exceptions import MCPError
 
+from apps import AppView, load_views
 from common.errors import Unavailable, as_app_error
 
 warnings.filterwarnings("ignore", category=LangChainBetaWarning)  # langchain.mcp is in beta
@@ -82,15 +84,30 @@ async def guard_tool_calls(request, handler):
         return ToolMessage(content=error.user_message, tool_call_id=call["id"], name=call["name"], status="error")
 
 
-async def load_tools(mcp_url: str | None) -> list:
-    """Tools discovered on the MCP server. Each call opens its own connection (stateless server)."""
+@dataclass(frozen=True)
+class McpTools:
+    tools: list
+    views: dict[str, AppView]  # tool name -> its MCP Apps View (apps.py)
+
+
+async def load_tools(mcp_url: str | None) -> McpTools:
+    """Tools discovered on the MCP server, and the Views of those that have one.
+    Each call opens its own connection (stateless server)."""
     if not mcp_url:
-        return []
+        return McpTools([], {})
     async with MCPAdapter(mcp_url) as mcp:
-        return await mcp.list_tools()
+        tools = await mcp.list_tools()
+        views = await load_views(mcp.client, tools) if isinstance(mcp.client, Client) else {}
+        return McpTools(tools, views)
 
 
-async def build_agent(config: AgentConfig, model_settings: ModelSettings, checkpointer):
+@dataclass(frozen=True)
+class BuiltAgent:
+    graph: object
+    views: dict[str, AppView]
+
+
+async def build_agent(config: AgentConfig, model_settings: ModelSettings, checkpointer) -> BuiltAgent:
     # Responses API in stateless mode: the history comes from the checkpointer, the provider stores nothing.
     model = init_chat_model(
         model_settings.model,
@@ -100,11 +117,12 @@ async def build_agent(config: AgentConfig, model_settings: ModelSettings, checkp
         store=False,
         include=["reasoning.encrypted_content"],
     )
-    return create_deep_agent(
+    mcp = await load_tools(config.mcp_url)
+    graph = create_deep_agent(
         name=config.name,
         model=model,
         system_prompt=config.system_prompt,
-        tools=await load_tools(config.mcp_url),
+        tools=mcp.tools,
         # Skills: SKILL.md folders, read-only, shipped in the image; everything else the agent
         # writes stays in the agent state (and so in the checkpoint).
         skills=["/skills/"],
@@ -116,3 +134,4 @@ async def build_agent(config: AgentConfig, model_settings: ModelSettings, checkp
         middleware=[guard_tool_calls],
         checkpointer=checkpointer,
     )
+    return BuiltAgent(graph, mcp.views)
