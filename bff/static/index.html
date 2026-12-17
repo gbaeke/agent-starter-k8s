@@ -308,6 +308,7 @@ async function newChat() {
   current = chat.id; following = null; updateBusy(); setHeader(chat.title, chat.id); showSamples();
   document.body.classList.remove("drawer");
   await loadChats(); $("text").focus();
+  return chat.id;
 }
 
 const RENDER = {
@@ -372,7 +373,8 @@ async function readEvents(res, onEvent) {
 async function send(text, decision = false, chat = current, action = null) {
   text = (text ?? $("text").value).trim();
   if (!text || isBusy(chat)) return;
-  try { if (!chat) { await newChat(); chat = current; } } catch (err) { addRow("agent", errorHtml(err.message)); return; }
+  try { if (!chat) chat = await newChat(); } catch (err) { addRow("agent", errorHtml(err.message)); return; }
+  if (chat !== current) return;  // another chat was opened while this one was made: the text stays in the box
   if (thread.querySelector(".empty")) thread.innerHTML = "";  // first message: hide the samples
   if (!decision) { $("text").value = ""; grow(); userRow(text); }
   running.add(chat); updateBusy();
