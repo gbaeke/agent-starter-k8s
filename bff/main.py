@@ -21,7 +21,7 @@ import stream
 from common import a2a_client
 from common.errors import AppError, InvalidInput, as_app_error
 from common.logs import setup_logging
-from common.settings import env_int, env_str, env_url, load_settings
+from common.settings import env_bool, env_int, env_str, env_url, load_settings
 from common.telemetry import TelemetrySettings, setup_telemetry
 from common.validation import MAX_MESSAGE_CHARS, clean_text
 from identity import OwnerCookie, owner_of
@@ -48,7 +48,7 @@ class Settings:
             agent_url=env_url("AGENT_URL", "http://localhost:8000"),
             agent_service=env_str("AGENT_SERVICE", "weather-agent"),
             db_pool_max=env_int("DB_POOL_MAX", 5, lo=1, hi=50),
-            cookie_secure=env_str("COOKIE_SECURE", "false").lower() == "true",  # true behind HTTPS
+            cookie_secure=env_bool("COOKIE_SECURE", False),  # true behind HTTPS
         )
 
 

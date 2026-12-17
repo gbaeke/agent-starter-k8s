@@ -3,7 +3,7 @@ import logging
 import pytest
 
 from common.errors import AppError, InvalidInput, UpstreamError, as_app_error
-from common.settings import CONFIG_EXIT_CODE, ConfigError, Retention, env_int, env_str, env_url, load_settings
+from common.settings import CONFIG_EXIT_CODE, ConfigError, Retention, env_bool, env_int, env_str, env_url, load_settings
 
 log = logging.getLogger("test")
 
@@ -45,6 +45,19 @@ def test_env_helpers(monkeypatch):
         env_str("X_MISSING")
     with pytest.raises(ConfigError, match="http/https URL"):
         env_url("X_URL")
+
+
+@pytest.mark.parametrize(("raw", "expected"), [("true", True), (" TRUE ", True), ("False", False), ("", False)])
+def test_env_bool_accepts_true_and_false(monkeypatch: pytest.MonkeyPatch, raw: str, expected: bool):
+    monkeypatch.setenv("X_BOOL", raw)
+    assert env_bool("X_BOOL", False) is expected
+
+
+@pytest.mark.parametrize("raw", ["yes", "1", "ture", "on"])
+def test_env_bool_rejects_anything_else(monkeypatch: pytest.MonkeyPatch, raw: str):
+    monkeypatch.setenv("X_BOOL", raw)
+    with pytest.raises(ConfigError, match="must be true or false"):
+        env_bool("X_BOOL", True)
 
 
 def test_load_settings_exits_with_one_clear_line(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]):

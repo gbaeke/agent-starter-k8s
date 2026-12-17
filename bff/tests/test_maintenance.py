@@ -1,8 +1,10 @@
 from typing import Any, cast
 
+import pytest
+
 import maintenance
 from common import a2a_client
-from common.settings import Retention
+from common.settings import CONFIG_EXIT_CODE, Retention
 
 CHATS = [{"id": f"c{i}", "owner": f"anon:{i % 2}"} for i in range(5)]
 
@@ -41,3 +43,13 @@ async def test_dry_run_counts_and_ends(monkeypatch):
     store = FakeStore()
     assert await maintenance.run(cast(Any, store), settings(dry_run=True)) == 5
     assert store.deleted == []
+
+
+async def test_misspelled_dry_run_stops_before_any_deletion(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("DATABASE_URL", "postgresql://x")
+    monkeypatch.setenv("AGENT_URL", "http://agent")
+    monkeypatch.setenv("DRY_RUN", "yes")
+    monkeypatch.setattr(maintenance, "open_store", None)  # must not be called
+    with pytest.raises(SystemExit) as exit_info:
+        await maintenance.main()
+    assert exit_info.value.code == CONFIG_EXIT_CODE

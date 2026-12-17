@@ -9,10 +9,10 @@ cd "$(dirname "$0")/.."
 
 if ! git rev-parse --verify -q HEAD >/dev/null; then
   base="0000000"
-  changes=$(git ls-files -co --exclude-standard | sort | xargs -r sha1sum)
+  changes=$(git ls-files -z -co --exclude-standard | sort -z | xargs -0 -r sha1sum)
 else
   base=$(git rev-parse --short=7 HEAD)
-  changes=$( (git diff HEAD; git ls-files -o --exclude-standard | sort | xargs -r sha1sum) )
+  changes=$( (git diff HEAD; git ls-files -z -o --exclude-standard | sort -z | xargs -0 -r sha1sum) )
 fi
 
 if [ -z "$changes" ]; then

@@ -1,8 +1,10 @@
 from typing import Any, cast
 
+import pytest
+
 import maintenance
 import threads
-from common.settings import Retention
+from common.settings import CONFIG_EXIT_CODE, Retention
 
 IDS = [f"t{i}" for i in range(5)]
 STORES: Any = threads.Stores(checkpointer=cast(Any, None), engine=cast(Any, None))
@@ -47,3 +49,12 @@ def test_expiry_passes_both_periods_and_the_stored_pending_state():
     assert threads.expiry(Retention(0, 90)) == {
         "days": 0, "pending_days": 90, "pending_state": "TASK_STATE_INPUT_REQUIRED",
     }  # fmt: skip
+
+
+async def test_misspelled_dry_run_stops_before_any_deletion(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("DATABASE_URL", "postgresql://x")
+    monkeypatch.setenv("DRY_RUN", "ture")
+    monkeypatch.setattr(threads, "open_stores", None)  # must not be called
+    with pytest.raises(SystemExit) as exit_info:
+        await maintenance.main()
+    assert exit_info.value.code == CONFIG_EXIT_CODE

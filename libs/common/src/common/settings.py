@@ -34,6 +34,17 @@ def env_int(name: str, default: int, *, lo: int, hi: int) -> int:
     return value
 
 
+def env_bool(name: str, default: bool) -> bool:
+    """Only `true` or `false` (any case): a typo must stop the process, not quietly mean false."""
+    raw = os.environ.get(name)
+    if raw is None or not raw.strip():
+        return default
+    value = raw.strip().lower()
+    if value not in ("true", "false"):
+        raise ConfigError(f"Environment variable {name} must be true or false, got {raw!r}.")
+    return value == "true"
+
+
 def env_url(name: str, default: str | None = None, *, schemes: tuple[str, ...] = ("http", "https")) -> str:
     value = env_str(name, default)
     parsed = urlparse(value)
