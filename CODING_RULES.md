@@ -81,5 +81,7 @@ everything added later. `scripts/check.sh` enforces what a tool can check; revie
 - `make check` = ruff (lint + format check) + pyright + pytest for every package. It must pass before a commit.
 - Unit tests cover validation, error mapping and pure logic; external HTTP is mocked (`respx`).
 - `make smoke` proves the deployed system end to end (tool call, follow-up memory, both replicas).
+- CI (`.github/workflows/`) runs `make check`, `make scan` and CodeQL on every pull request; `main` accepts
+  only pull requests that pass them. Dependabot opens the version updates.
 - `make scan` (Semgrep, Trivy) must pass before a push; run it after changing dependencies, the Dockerfile or
   the manifests. Accept a finding only in `.trivyignore.yaml`, with a reason and an expiry date.

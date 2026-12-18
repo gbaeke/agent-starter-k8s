@@ -6,6 +6,9 @@ See README.md for the architecture and commands.
 - **Follow `CODING_RULES.md` for every change.** Run `make check` after changing code, `make smoke` after
   changing anything that is deployed, and `make scan` after changing dependencies, the Dockerfile or manifests.
 - Shared code goes in `libs/common`, never copied between services.
+- **`main` is protected.** Work on a branch and open a pull request; it merges only when CI passes (`check`,
+  `scan`, CodeQL). `make smoke` isn't in CI (it needs kind and the model key): run it locally before merging
+  anything that is deployed.
 - Versions are pinned; do not upgrade dependencies as a side effect of another change.
 
 ## Switching the live kind cluster to a branch

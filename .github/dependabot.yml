@@ -1,0 +1,17 @@
+# Versions are pinned (CODING_RULES.md §9), so nothing updates by itself: Dependabot opens the pull requests,
+# and CI decides whether they may merge. Run make smoke locally before merging one that changes the agent.
+version: 2
+updates:
+  - package-ecosystem: uv
+    directories: ["/libs/common", "/agent", "/mcp-weather", "/bff", "/cli"]
+    schedule: { interval: weekly }
+    groups:
+      python: { patterns: ["*"] }
+  - package-ecosystem: docker  # the Dockerfile's base image digest and uv
+    directory: "/"
+    schedule: { interval: weekly }
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule: { interval: weekly }
+    groups:
+      actions: { patterns: ["*"] }
