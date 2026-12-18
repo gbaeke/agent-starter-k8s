@@ -341,6 +341,10 @@ browser ─HTTPS─▶ web-ingress ─▶ weather-bff ─A2A─▶ weather-agent
   `deploy/k8s/overlays/aks/network-policies.yaml`. The BFF reaches only the agent (plus its database and
   telemetry); the agent only PgBouncer, the AI Gateway host and Entra ID; the MCP server only Open-Meteo, and only
   the ingress reaches it.
+- **Gateway monitoring** (its Monitoring page: model and tool calls, tokens, traces) goes to the same Application
+  Insights through an **OpenTelemetry** exporter with the gateway's managed identity, after OTLP ingestion is
+  turned on for the component. The older *ApplicationInsights* exporter (connection string) is legacy and no longer
+  feeds the dashboard. `scripts/aks-up.sh` sets this up.
 - **Not enforced**: Foundry still accepts its API key (kind uses it), so a client holding the key can call the
   model directly. Nothing in the cluster has that key.
 

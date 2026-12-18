@@ -87,6 +87,39 @@ step "role AI Gateway User for the agent on the gateway"
   az role assignment create --assignee-object-id "$AGENT_PRINCIPAL" --assignee-principal-type ServicePrincipal \
     --role "AI Gateway User" --scope "$GATEWAY_ID" -o none
 
+# Gateway telemetry (model calls, tokens, cost, tool calls, policies) for the gateway's Monitoring page, in the
+# same Application Insights as the services. Not the "ApplicationInsights" exporter kind with a connection string:
+# that is the legacy one and no longer feeds the dashboard. Instead, as the AI Gateway docs do:
+#   1. OTLP ingestion on the Application Insights component (Azure adds a data collection rule and an Azure
+#      Monitor workspace in a managed resource group; the services keep sending as before);
+#   2. Monitoring Metrics Publisher for the gateway's identity on that data collection rule;
+#   3. an OpenTelemetry exporter for metrics, logs and traces (all three: the dashboard needs them),
+#      signed in with the gateway's managed identity.
+# Payload capture matches TELEMETRY_RECORD_CONTENT=true in the services: prompts and answers end up in
+# Application Insights; think twice in production.
+step "telemetry: OTLP ingestion on Application Insights"
+APPI_ID=$(az monitor app-insights component show -g "$FOUNDRY_RG" --query "[0].id" -o tsv)
+appi() { az resource show --ids "$APPI_ID" --query "properties.$1" -o tsv; }
+[ "$(appi AzureMonitorWorkspaceIngestionMode)" = Enabled ] ||
+  az resource update --ids "$APPI_ID" --set properties.AzureMonitorWorkspaceIngestionMode=Enabled -o none
+for _ in $(seq 1 40); do [ -n "$(appi DataCollectionRuleResourceId)" ] && [ -n "$(appi OTLPTracesEndpoint)" ] && break; sleep 15; done
+DCR=$(appi DataCollectionRuleResourceId)
+[ -n "$DCR" ] || { echo "OTLP ingestion on $APPI_ID did not finish; run make aks-up again." >&2; exit 1; }
+GATEWAY_PRINCIPAL=$(az aigateway show -n "$GATEWAY" -g "$RG" --query identity.principalId -o tsv)
+[ -n "$(az role assignment list --assignee "$GATEWAY_PRINCIPAL" --scope "$DCR" --role "Monitoring Metrics Publisher" --query '[0].id' -o tsv)" ] ||
+  az role assignment create --assignee-object-id "$GATEWAY_PRINCIPAL" --assignee-principal-type ServicePrincipal \
+    --role "Monitoring Metrics Publisher" --scope "$DCR" -o none
+step "telemetry: OpenTelemetry exporter (metrics, logs, traces)"
+EXPORTER=$(az aigateway telemetry-exporter show --gateway-name "$GATEWAY" -g "$RG" -n appinsights \
+  --query properties.telemetryExporterType -o tsv 2>/dev/null || true)
+if [ "$EXPORTER" != OpenTelemetry ]; then
+  [ -z "$EXPORTER" ] || az aigateway telemetry-exporter delete --gateway-name "$GATEWAY" -g "$RG" -n appinsights --yes -o none
+  OTEL=$(printf '{"metricsEndpoint":"%s","logsEndpoint":"%s","tracesEndpoint":"%s","credentials":{"managedIdentity":{"resource":"https://monitor.azure.com"}}}' \
+    "$(appi OTLPMetricsEndpoint)" "$(appi OTLPLogsEndpoint)" "$(appi OTLPTracesEndpoint)")
+  az aigateway telemetry-exporter create --gateway-name "$GATEWAY" -g "$RG" -n appinsights \
+    --kind OpenTelemetry --open-telemetry "$OTEL" --payload-capture true -o none
+fi
+
 step "cert-manager $CERT_MANAGER_VERSION (with Gateway API support)"
 helm upgrade --install cert-manager oci://quay.io/jetstack/charts/cert-manager --version "$CERT_MANAGER_VERSION" \
   --kube-context "$AKS" --namespace cert-manager --create-namespace --wait \
