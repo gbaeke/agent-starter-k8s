@@ -1,0 +1,33 @@
+# AKS: the agent reaches the model and the MCP tools only through Azure AI Gateway, signed in with
+# workload identity (no model key in the cluster). The MCP server is published on a TLS name for the
+# gateway and refuses callers without the gateway's key; network policies allow only the paths in
+# network-policies.yaml. The web UI has its own TLS name (web-ingress.yaml); it has no sign-in yet.
+# Per-deployment values (secrets, host names, identity, image tags) are written to generated/ by
+# scripts/aks-config.sh and are not committed.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../base
+  - workload-identity.yaml
+  - mcp-ingress.yaml
+  - web-ingress.yaml
+  - network-policies.yaml
+components:
+  - generated
+patches:
+  - target: { kind: ConfigMap, name: weather-bff-config, namespace: weather }
+    patch: |
+      - { op: replace, path: /data/COOKIE_SECURE, value: "true" }   # served over HTTPS
+  - target: { kind: Deployment, name: weather-agent, namespace: weather }
+    patch: |
+      - op: add
+        path: /spec/template/spec/serviceAccountName
+        value: weather-agent
+      - op: add
+        path: /spec/template/metadata/labels/azure.workload.identity~1use
+        value: "true"
+  - target: { kind: Deployment, name: weather-mcp, namespace: weather }
+    patch: |
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value: { name: MCP_API_KEY, valueFrom: { secretKeyRef: { name: weather-mcp-secrets, key: MCP_API_KEY } } }

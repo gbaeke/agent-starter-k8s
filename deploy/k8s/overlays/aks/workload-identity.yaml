@@ -1,0 +1,10 @@
+# The agent signs in to Entra with workload identity: a Kubernetes service account federated with a
+# user-assigned identity (scripts/aks-up.sh), which has the AI Gateway User role on the gateway.
+# scripts/aks-config.sh patches in the identity's client id.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: weather-agent
+  namespace: weather
+  annotations:
+    azure.workload.identity/client-id: 00000000-0000-0000-0000-000000000000

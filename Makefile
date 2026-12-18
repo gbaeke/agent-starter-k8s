@@ -1,4 +1,4 @@
-# Build, run and test the weather agent on kind; build and push for ACR later.
+# Build, run and test the weather agent on kind, or deploy it to AKS behind Azure AI Gateway.
 #
 #   make azure-up                 Foundry account + project + model, Application Insights (infra/main.bicep)
 #   make foundry-register         register the agent in the Foundry project as an external agent (traces)
@@ -9,10 +9,22 @@
 #   make cleanup [DRY_RUN=true] [RETENTION_DAYS=n] [PENDING_RETENTION_DAYS=n]   run the nightly cleanup now
 #   make push REGISTRY=myacr.azurecr.io   push clean, tagged images to ACR
 #   make azure-down               delete the Azure resource group (asks first)
+#
+#   make aks-up                   AKS + ACR + AI Gateway + cert-manager (scripts/aks-up.sh), after azure-up
+#   make aks-deploy               push the committed tree to ACR, deploy, register the MCP server in the gateway
+#   make smoke TARGET=aks         the same tests (and stress, chat, cleanup, logs, status) on AKS
+#   make aks-ui                   the web UI's URL (https, its own name; no sign-in yet: see web-ingress.yaml)
+#   make aks-down                 delete the AKS resource group (asks first)
 
 CLUSTER  ?= weather
 AZURE_RG ?= rg-agent-starter-k8s
 AZURE_LOCATION ?= swedencentral
+AKS_RG   ?= rg-agent-starter-aks
+TARGET   ?= kind
+# On AKS the registry is the ACR that make aks-up created.
+ifeq ($(TARGET),aks)
+REGISTRY ?= $(shell sed -n 's/^REGISTRY=//p' infra/aks.env 2>/dev/null)
+endif
 REGISTRY ?= local
 # Computed once per make run, so build, load and deploy always agree on the tag.
 ifndef VERSION
@@ -20,7 +32,9 @@ VERSION := $(shell scripts/version.sh)
 endif
 REVISION := $(shell git rev-parse --verify -q HEAD || echo unknown)
 OVERLAY  := deploy/k8s/overlays/kind
-KUBECTL  := kubectl --context kind-$(CLUSTER)
+KUBE_CONTEXT := $(if $(filter aks,$(TARGET)),aks-weather,kind-$(CLUSTER))
+KUBECTL  := kubectl --context $(KUBE_CONTEXT)
+AKS_KUBECTL := kubectl --context aks-weather
 # service folder:image name
 SERVICES := agent:weather-agent mcp-weather:weather-mcp bff:weather-bff cli:weather-cli
 # The CLI image that matches what runs in the cluster (not the current tree, which may have changed
@@ -29,7 +43,7 @@ DEPLOYED_CLI = $(shell $(KUBECTL) get deploy weather-agent -n weather \
   -o jsonpath='{.spec.template.spec.containers[0].image}' 2>/dev/null | sed 's|/weather-agent:|/weather-cli:|')
 IMAGES   := $(foreach s,$(SERVICES),$(REGISTRY)/$(word 2,$(subst :, ,$(s))):$(VERSION))
 
-.PHONY: help azure-up azure-down foundry-register check scan version build kind-up kind-load deploy up require-deploy cleanup smoke stress chat logs status push kind-down
+.PHONY: aks-up aks-deploy aks-ui aks-down help azure-up azure-down foundry-register check scan version build kind-up kind-load deploy up require-deploy cleanup smoke stress chat logs status push kind-down
 
 help:
 	@grep -E '^#   make' Makefile | sed 's/^#   //'
@@ -104,8 +118,8 @@ chat: require-deploy
 # The nightly cleanup, now: the BFF's chats first (through the agent), then the agent's own pass.
 CLEANUP_ENV = $(foreach v,DRY_RUN RETENTION_DAYS PENDING_RETENTION_DAYS,$(if $($(v)),$(v)=$($(v))))
 cleanup: require-deploy
-	scripts/run-job.sh kind-$(CLUSTER) weather weather-bff-cleanup $(CLEANUP_ENV)
-	scripts/run-job.sh kind-$(CLUSTER) weather weather-agent-cleanup $(CLEANUP_ENV)
+	scripts/run-job.sh $(KUBE_CONTEXT) weather weather-bff-cleanup $(CLEANUP_ENV)
+	scripts/run-job.sh $(KUBE_CONTEXT) weather weather-agent-cleanup $(CLEANUP_ENV)
 
 logs:
 	$(KUBECTL) logs -n weather -l app=weather-agent --prefix -f --tail=50
@@ -125,3 +139,35 @@ push:
 
 kind-down:
 	kind delete cluster --name $(CLUSTER)
+
+# --- AKS ----------------------------------------------------------------------------------------------
+aks-up:
+	scripts/aks-up.sh $(AKS_RG) $(AZURE_LOCATION) $(AZURE_RG)
+
+# The agent reads its tools once at startup, and the gateway can only list them once the MCP server is
+# registered, which needs its certificate: so MCP and the ingress first, then the registration, then the agent.
+aks-deploy:
+	@[ -f infra/aks.env ] || { echo "Run make aks-up first."; exit 1; }
+	$(MAKE) push TARGET=aks VERSION=$(VERSION)
+	scripts/aks-config.sh $(VERSION)
+	$(AKS_KUBECTL) delete job db-setup -n postgres --ignore-not-found --wait=true
+	$(AKS_KUBECTL) apply -k deploy/k8s/overlays/aks
+	$(AKS_KUBECTL) wait --for=condition=complete job/db-setup -n postgres --timeout=300s
+	$(AKS_KUBECTL) rollout status deploy/weather-mcp deploy/weather-bff -n weather --timeout=300s
+	$(AKS_KUBECTL) wait --for=condition=Ready certificate/mcp-tls -n mcp-ingress --timeout=600s
+	$(AKS_KUBECTL) wait --for=condition=Ready certificate/web-tls -n web-ingress --timeout=600s
+	scripts/aks-gateway-mcp.sh
+	$(AKS_KUBECTL) rollout restart deploy/weather-agent -n weather
+	$(AKS_KUBECTL) rollout status deploy/weather-agent -n weather --timeout=300s
+
+	@$(MAKE) --no-print-directory aks-ui
+
+aks-ui:
+	@echo "Web UI: https://$$(sed -n 's/^WEB_HOST=//p' infra/aks.env)"
+
+aks-down:
+	@read -p "Delete resource group $(AKS_RG) (AKS, ACR, AI Gateway) and everything in it? [y/N] " ok && [ "$$ok" = y ]
+	az group delete --name $(AKS_RG) --yes --no-wait
+	rm -f infra/aks.env
+	rm -rf deploy/k8s/overlays/aks/generated
+	@echo "Deleting $(AKS_RG) in the background."

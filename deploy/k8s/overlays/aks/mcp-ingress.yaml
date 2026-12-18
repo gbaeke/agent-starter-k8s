@@ -1,0 +1,70 @@
+# The MCP server on a public TLS name, so that AI Gateway can reach it (the gateway runs outside the cluster).
+#
+#   Gateway API (application routing add-on, GatewayClass approuting-istio): a LoadBalancer with an
+#     Azure DNS label, so the name is <label>.<region>.cloudapp.azure.com without a DNS zone of our own
+#   cert-manager: a Let's Encrypt certificate for that name over HTTP-01 on port 80, renewed by itself
+#   HTTPRoute: only /mcp, only on the HTTPS listener, to the weather-mcp Service
+#
+# The name is not a secret but it is per deployment: scripts/aks-config.sh patches mcp.example.invalid
+# and the DNS label. The MCP server itself refuses requests without the gateway's API key (access.py).
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: mcp-ingress
+  labels: { kubernetes.io/metadata.name: mcp-ingress }
+---
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: letsencrypt
+  namespace: mcp-ingress
+spec:
+  acme:
+    server: https://acme-v02.api.letsencrypt.org/directory
+    privateKeySecretRef: { name: letsencrypt-account }
+    solvers:
+      - http01:
+          gatewayHTTPRoute:
+            parentRefs: [{ name: mcp, namespace: mcp-ingress, kind: Gateway, sectionName: http }]
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: mcp
+  namespace: mcp-ingress
+  annotations:
+    cert-manager.io/issuer: letsencrypt   # cert-manager creates the Certificate for the https listener
+spec:
+  gatewayClassName: approuting-istio
+  infrastructure:
+    annotations:   # on the LoadBalancer Service: the public IP gets <label>.<region>.cloudapp.azure.com
+      service.beta.kubernetes.io/azure-dns-label-name: weather-mcp-label
+  listeners:
+    - name: http   # only for Let's Encrypt's HTTP-01 challenge (cert-manager's own route)
+      port: 80
+      protocol: HTTP
+      allowedRoutes: { namespaces: { from: Same } }
+    - name: https
+      port: 443
+      protocol: HTTPS
+      hostname: mcp.example.invalid
+      tls:
+        mode: Terminate
+        certificateRefs: [{ name: mcp-tls }]
+      allowedRoutes:
+        namespaces:
+          from: Selector
+          selector: { matchLabels: { kubernetes.io/metadata.name: weather } }
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: weather-mcp
+  namespace: weather
+spec:
+  parentRefs: [{ name: mcp, namespace: mcp-ingress, sectionName: https }]
+  hostnames: [mcp.example.invalid]
+  rules:
+    - matches: [{ path: { type: Exact, value: /mcp } }]
+      backendRefs: [{ name: weather-mcp, port: 8001 }]
+      timeouts: { request: 120s }   # a tool call; Open-Meteo answers in well under a second

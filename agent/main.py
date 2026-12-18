@@ -10,6 +10,7 @@ process, so any number of replicas can serve any request.
 """
 
 import asyncio
+import os
 import warnings
 from dataclasses import dataclass
 
@@ -27,13 +28,14 @@ from starlette.routing import Route
 
 import known_errors
 import threads
-from agent import AgentConfig, ModelSettings, build_agent
+from agent import Access, AgentConfig, ModelSettings, build_agent
 from common.errors import as_app_error
 from common.logs import setup_logging
-from common.settings import env_int, env_str, env_url, load_settings
+from common.settings import ConfigError, env_int, env_str, env_url, load_settings
 from common.telemetry import TelemetrySettings
 from common.validation import parse_uuid
 from executor import DeepAgentExecutor
+from gateway import EntraToken
 from telemetry import AgentIdentity, setup_agent_telemetry
 
 log = setup_logging("weather-agent")
@@ -52,6 +54,8 @@ class Settings:
     db_pool_max: int
     mcp_url: str | None
     model: ModelSettings
+    token_scope: str | None  # AKS: Entra scope of AI Gateway; the model key is then not used
+    tool_prefix: str
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -66,9 +70,20 @@ class Settings:
             model=ModelSettings(
                 model=env_str("MODEL"),  # provider:deployment, e.g. openai:gpt-6-luna
                 base_url=env_url("MODEL_BASE_URL", schemes=("https",)),  # https://<account>.openai.azure.com/openai/v1/
-                api_key=env_str("MODEL_API_KEY"),
+                api_key=optional("MODEL_API_KEY"),
             ),
+            token_scope=optional("GATEWAY_TOKEN_SCOPE"),  # https://ai.gateway.azure.com/.default
+            tool_prefix=optional("MCP_TOOL_PREFIX") or "",  # e.g. weather_: the gateway's tool namespace
         )
+
+    def __post_init__(self) -> None:
+        if not (self.model.api_key or self.token_scope):
+            raise ConfigError("Set MODEL_API_KEY (direct to Foundry) or GATEWAY_TOKEN_SCOPE (through AI Gateway).")
+
+
+def optional(name: str) -> str | None:
+    value = os.environ.get(name, "").strip()
+    return value or None
 
 
 def agent_card(config: AgentConfig, settings: Settings) -> AgentCard:
@@ -94,11 +109,11 @@ def agent_card(config: AgentConfig, settings: Settings) -> AgentCard:
     )
 
 
-async def build_with_retry(config: AgentConfig, settings: Settings, checkpointer):
+async def build_with_retry(config: AgentConfig, access: Access, checkpointer):
     """The MCP server may start after us; retry until its tools load, then give up (the pod restarts)."""
     for attempt in range(1, MCP_RETRIES + 1):
         try:
-            return await build_agent(config, settings.model, checkpointer)
+            return await build_agent(config, access, checkpointer)
         except Exception as exc:  # noqa: BLE001 - logged, retried, and re-raised as RuntimeError below
             log.info("waiting for MCP server attempt=%s error=%s", attempt, type(exc).__name__)
             await asyncio.sleep(MCP_RETRY_SECONDS)
@@ -138,14 +153,24 @@ def build_app(handler: DefaultRequestHandler, card: AgentCard, stores: threads.S
 async def main() -> None:
     settings = load_settings(Settings.from_env)
     config = AgentConfig.load(settings.agent_config, settings.mcp_url)
-    log.info("starting agent=%s version=%s mcp=%s model=%s", config.name, settings.version, config.mcp_url,
-             settings.model.model)  # fmt: skip
+    log.info("starting agent=%s version=%s mcp=%s model=%s via_gateway=%s", config.name, settings.version,
+             config.mcp_url, settings.model.model, bool(settings.token_scope))  # fmt: skip
     # Before the agent is built, so its model and MCP clients are instrumented. The id is what Foundry matches
     # traces on (make foundry-register); the name is the graph's own name, which Deep Agents puts in the spans.
     identity = AgentIdentity(f"{config.name}-agent", config.name, config.description, settings.version)
     setup_agent_telemetry(load_settings(TelemetrySettings.from_env), identity)
+    token = EntraToken(settings.token_scope) if settings.token_scope else None
+    access = Access(settings.model, token, settings.tool_prefix)
+    try:
+        await serve(config, settings, access)
+    finally:
+        if token:
+            await token.close()
+
+
+async def serve(config: AgentConfig, settings: Settings, access: Access) -> None:
     async with threads.open_stores(settings.database_url, settings.db_pool_max) as stores:
-        agent = await build_with_retry(config, settings, stores.checkpointer)
+        agent = await build_with_retry(config, access, stores.checkpointer)
         card = agent_card(config, settings)
         task_store = DatabaseTaskStore(stores.engine, table_name=threads.TASK_TABLE)
         handler = DefaultRequestHandler(

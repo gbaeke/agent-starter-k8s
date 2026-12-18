@@ -14,19 +14,20 @@ in the plan they belong to.
 
 ## AKS
 
-See [AKS.md](AKS.md) for the plan.
+A cheap first version runs; see [AKS.md](AKS.md), including its Next steps:
+Flexible Server, Key Vault, more nodes, and sign-in for the public web UI.
 
 - **Answer its open questions**: region and DNS name; public internet or internal only; budget for General
   Purpose PostgreSQL and 3–4 nodes.
-- **Model through workload identity** instead of the API key in the agent's Secret, then turn off local auth on
-  the Foundry account (`disableLocalAuth`).
+- **Turn off local auth on the Foundry account** (`disableLocalAuth`). On AKS the model is already reached only
+  through AI Gateway with workload identity; kind still uses the key.
 - **Telemetry exporter with Entra auth** (`azure_monitor_exporter_credential`) instead of the connection string
   alone, once workload identity is there.
 
 ## Kubernetes
 
-- **NetworkPolicies**: only the BFF reaches the agent, only the agent reaches the MCP server, only the services
-  reach PgBouncer; egress to Azure and Open-Meteo only from the pods that need it.
+- **NetworkPolicies on PgBouncer** (only the services may reach it). The weather namespace has them on AKS
+  (`deploy/k8s/overlays/aks/network-policies.yaml`); kind's network doesn't enforce them.
 
 ## Observability
 

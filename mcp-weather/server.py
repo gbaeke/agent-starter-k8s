@@ -7,16 +7,19 @@ user-facing message from common.errors; other details are masked.
 
 import asyncio
 import functools
+import os
 from typing import Annotated
 
 import httpx
 from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
 from pydantic import Field
+from starlette.middleware import Middleware
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
 import weather
+from access import RequireApiKey
 from common.errors import as_app_error
 from common.logs import setup_logging
 from common.settings import env_int, env_str, load_settings
@@ -65,12 +68,16 @@ def build_server(http: httpx.AsyncClient) -> FastMCP:
 
 def main() -> None:
     port = load_settings(lambda: env_int("PORT", 8001, lo=1, hi=65535))
+    # Set on AKS, where the endpoint is public and only the AI Gateway may call it (see access.py).
+    api_key = os.environ.get("MCP_API_KEY", "").strip()
+    middleware = [Middleware(RequireApiKey, api_key=api_key)] if api_key else []
+    log.info("starting gateway_only=%s", bool(api_key))
     # Before the HTTP client exists, so calls to Open-Meteo are traced. FastMCP opens a span per request and
     # takes the caller's trace from the MCP request's _meta, so tool calls join the agent's trace.
     setup_telemetry("weather-mcp", env_str("APP_VERSION", "dev"), load_settings(TelemetrySettings.from_env))
     http = httpx.AsyncClient(headers={"User-Agent": "weather-mcp/0.1"}, timeout=weather.TIMEOUT)
     try:
-        build_server(http).run(transport="http", host="0.0.0.0", port=port, stateless_http=True)
+        build_server(http).run(transport="http", host="0.0.0.0", port=port, stateless_http=True, middleware=middleware)
     finally:
         asyncio.run(http.aclose())
 

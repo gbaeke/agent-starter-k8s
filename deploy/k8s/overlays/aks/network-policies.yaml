@@ -1,0 +1,134 @@
+# Who may talk to whom in the weather namespace (AKS: Azure CNI powered by Cilium; the FQDN rules need
+# Advanced Container Networking Services). Everything not allowed here is refused:
+#
+#   browser ─▶ web-ingress ─▶ bff ──▶ agent ──▶ AI Gateway ──▶ Foundry (model)
+#                                              └──────────▶ mcp-ingress ──▶ weather-mcp ──▶ Open-Meteo
+#
+#   bff      ← the web ingress gateway pods (namespace web-ingress) only
+#            → agent, PgBouncer, Application Insights. Nothing else.
+#   agent    ← bff, the BFF's cleanup job, the CLI pods (make smoke/stress/chat)
+#            → PgBouncer, the AI Gateway, Entra ID (workload identity sign-in), Application Insights.
+#              Not the MCP server, not the model: those only through the gateway.
+#   mcp      ← the ingress gateway pods (namespace mcp-ingress) only
+#            → Open-Meteo, Application Insights
+#
+# Kubelet probes come from the node and are allowed by Cilium regardless. scripts/aks-config.sh patches in the gateway's host name.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+  namespace: weather
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+# DNS for every pod, through Cilium's DNS proxy: that is how the FQDN rules below learn the addresses.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: dns
+  namespace: weather
+spec:
+  endpointSelector: {}
+  egress:
+    - toEndpoints:
+        - matchLabels: { k8s:io.kubernetes.pod.namespace: kube-system, k8s-app: kube-dns }
+      toPorts:
+        - ports: [{ port: "53", protocol: UDP }, { port: "53", protocol: TCP }]
+          rules: { dns: [{ matchPattern: "*" }] }
+---
+# Traces, logs and metrics for every service (connection string in the weather-telemetry Secret).
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: telemetry
+  namespace: weather
+spec:
+  endpointSelector:
+    matchExpressions: [{ key: app, operator: In, values: [weather-bff, weather-agent, weather-mcp] }]
+  egress:
+    - toFQDNs:
+        - matchPattern: "*.in.applicationinsights.azure.com"
+        - matchPattern: "*.livediagnostics.monitor.azure.com"
+        - matchName: dc.services.visualstudio.com   # the exporter's own usage statistics (statsbeat)
+      toPorts: [{ ports: [{ port: "443", protocol: TCP }] }]
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: database
+  namespace: weather
+spec:
+  endpointSelector:
+    matchExpressions:
+      - key: app
+        operator: In
+        values: [weather-bff, weather-agent, weather-bff-cleanup, weather-agent-cleanup]
+  egress:
+    - toEndpoints:
+        - matchLabels: { k8s:io.kubernetes.pod.namespace: postgres, app: pgbouncer }
+      toPorts: [{ ports: [{ port: "6432", protocol: TCP }] }]
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: bff
+  namespace: weather
+spec:
+  endpointSelector:
+    matchExpressions: [{ key: app, operator: In, values: [weather-bff, weather-bff-cleanup] }]
+  ingress:   # the cleanup job has no server; this admits only the web ingress to the BFF's port
+    - fromEndpoints:
+        - matchLabels: { k8s:io.kubernetes.pod.namespace: web-ingress }
+      toPorts: [{ ports: [{ port: "8080", protocol: TCP }] }]
+  egress:
+    - toEndpoints: [{ matchLabels: { app: weather-agent } }]
+      toPorts: [{ ports: [{ port: "8000", protocol: TCP }] }]
+---
+# The CLI pods of make smoke, stress and chat (kubectl run labels them run=<name>) talk to the agent only.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: cli
+  namespace: weather
+spec:
+  endpointSelector:
+    matchExpressions: [{ key: run, operator: In, values: [smoke, stress, chat] }]
+  egress:
+    - toEndpoints: [{ matchLabels: { app: weather-agent } }]
+      toPorts: [{ ports: [{ port: "8000", protocol: TCP }] }]
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: agent
+  namespace: weather
+spec:
+  endpointSelector: { matchLabels: { app: weather-agent } }
+  ingress:
+    - fromEndpoints:
+        - matchExpressions: [{ key: app, operator: In, values: [weather-bff, weather-bff-cleanup] }]
+        - matchExpressions: [{ key: run, operator: In, values: [smoke, stress, chat] }]
+      toPorts: [{ ports: [{ port: "8000", protocol: TCP }] }]
+  egress:
+    - toFQDNs:
+        - matchName: ai-gateway.example.invalid   # the AI Gateway: models and MCP tools
+        - matchName: login.microsoftonline.com    # workload identity: federated token for an Entra token
+      toPorts: [{ ports: [{ port: "443", protocol: TCP }] }]
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: mcp
+  namespace: weather
+spec:
+  endpointSelector: { matchLabels: { app: weather-mcp } }
+  ingress:
+    - fromEndpoints:
+        - matchLabels: { k8s:io.kubernetes.pod.namespace: mcp-ingress }
+      toPorts: [{ ports: [{ port: "8001", protocol: TCP }] }]
+  egress:
+    - toFQDNs:
+        - matchName: geocoding-api.open-meteo.com
+        - matchName: api.open-meteo.com
+      toPorts: [{ ports: [{ port: "443", protocol: TCP }] }]

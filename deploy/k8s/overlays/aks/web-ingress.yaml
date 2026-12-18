@@ -1,0 +1,66 @@
+# The web UI (BFF) on its own public TLS name, the same way as the MCP server (see mcp-ingress.yaml): its
+# own Gateway, because an Azure DNS label belongs to one public IP. Only the BFF is published; the agent
+# stays inside the cluster.
+#
+# The BFF has no sign-in yet (an anonymous cookie per browser, see README "Whose chats"): anyone with the
+# URL can chat, and so spend model tokens. Add Entra sign-in before this is more than a short-lived demo.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: web-ingress
+  labels: { kubernetes.io/metadata.name: web-ingress }
+---
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: letsencrypt
+  namespace: web-ingress
+spec:
+  acme:
+    server: https://acme-v02.api.letsencrypt.org/directory
+    privateKeySecretRef: { name: letsencrypt-account }
+    solvers:
+      - http01:
+          gatewayHTTPRoute:
+            parentRefs: [{ name: web, namespace: web-ingress, kind: Gateway, sectionName: http }]
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: web
+  namespace: web-ingress
+  annotations:
+    cert-manager.io/issuer: letsencrypt
+spec:
+  gatewayClassName: approuting-istio
+  infrastructure:
+    annotations:
+      service.beta.kubernetes.io/azure-dns-label-name: weather-web-label
+  listeners:
+    - name: http   # Let's Encrypt's HTTP-01 challenge only
+      port: 80
+      protocol: HTTP
+      allowedRoutes: { namespaces: { from: Same } }
+    - name: https
+      port: 443
+      protocol: HTTPS
+      hostname: web.example.invalid
+      tls:
+        mode: Terminate
+        certificateRefs: [{ name: web-tls }]
+      allowedRoutes:
+        namespaces:
+          from: Selector
+          selector: { matchLabels: { kubernetes.io/metadata.name: weather } }
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: weather-bff
+  namespace: weather
+spec:
+  parentRefs: [{ name: web, namespace: web-ingress, sectionName: https }]
+  hostnames: [web.example.invalid]
+  rules:
+    - backendRefs: [{ name: weather-bff, port: 8080 }]
+      # No request timeout: an answer streams over SSE for as long as the turn runs.

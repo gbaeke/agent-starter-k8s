@@ -8,3 +8,4 @@ __pycache__/
 deploy/k8s/overlays/*/generated/
 # Azure settings with secrets (scripts/azure-up.sh)
 infra/generated.env
+infra/aks.env
