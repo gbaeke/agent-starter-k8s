@@ -344,7 +344,11 @@ browser ─HTTPS─▶ web-ingress ─▶ weather-bff ─A2A─▶ weather-agent
 - **Gateway monitoring** (its Monitoring page: model and tool calls, tokens, traces) goes to the same Application
   Insights through an **OpenTelemetry** exporter with the gateway's managed identity, after OTLP ingestion is
   turned on for the component. The older *ApplicationInsights* exporter (connection string) is legacy and no longer
-  feeds the dashboard. `scripts/aks-up.sh` sets this up.
+  feeds the dashboard. `scripts/aks-up.sh` sets this up, with the callers' token claims (`tid`, `oid`, `azp`) on the
+  telemetry for the caller views. Known gap: tool calls show as *Unidentified tool server*. The MCP SDK puts the
+  trace context in each request's `params._meta` (SEP-414); the gateway parents its `tools/call` span on that, and
+  the dashboard looks for the tool server on the gateway's own request span. The spans do carry
+  `azure.ai_gateway.mcp.tool_server.name`, so KQL on `OTelSpans` shows it.
 - **Not enforced**: Foundry still accepts its API key (kind uses it), so a client holding the key can call the
   model directly. Nothing in the cluster has that key.
 

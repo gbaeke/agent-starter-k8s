@@ -119,6 +119,10 @@ if [ "$EXPORTER" != OpenTelemetry ]; then
   az aigateway telemetry-exporter create --gateway-name "$GATEWAY" -g "$RG" -n appinsights \
     --kind OpenTelemetry --open-telemetry "$OTEL" --payload-capture true -o none
 fi
+# Who called: these token claims (tenant, object id, app) on the gateway's telemetry, for the dashboard's
+# caller identities. update replaces the whole list, so running it again changes nothing.
+az aigateway telemetry-exporter update --gateway-name "$GATEWAY" -g "$RG" -n appinsights -o none --telemetry \
+  '{"attributes":[{"source":{"kind":"claims","value":"tid"},"signals":["logs","traces","metrics"]},{"source":{"kind":"claims","value":"oid"},"signals":["logs","traces","metrics"]},{"source":{"kind":"claims","value":"appid"},"signals":["logs","traces"]},{"source":{"kind":"claims","value":"azp"},"signals":["logs","traces"]}]}'
 
 step "cert-manager $CERT_MANAGER_VERSION (with Gateway API support)"
 helm upgrade --install cert-manager oci://quay.io/jetstack/charts/cert-manager --version "$CERT_MANAGER_VERSION" \
