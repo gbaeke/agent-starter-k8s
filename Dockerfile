@@ -3,7 +3,7 @@
 # The base is pinned by digest (the same Python on every build); the runtime stage adds Debian's security
 # fixes on top, because the official image is rebuilt later than they come out. To move to a newer base:
 # docker pull python:3.13-slim, put its digest in both FROM lines, rebuild, make scan.
-FROM python:3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7 AS build
+FROM python:3.15-slim@sha256:b70a7fb3e60ceaf202ec9643be7d05cfddd334840ec58c54cda64242d743e41d AS build
 COPY --from=ghcr.io/astral-sh/uv:0.13.4 /uv /bin/uv
 ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy UV_PYTHON_DOWNLOADS=never
 ARG SERVICE
@@ -13,7 +13,7 @@ COPY ${SERVICE}/pyproject.toml ${SERVICE}/uv.lock ./
 RUN --mount=type=cache,target=/root/.cache/uv uv sync --frozen --no-dev --no-editable --no-install-project
 COPY ${SERVICE}/ ./
 
-FROM python:3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
+FROM python:3.15-slim@sha256:b70a7fb3e60ceaf202ec9643be7d05cfddd334840ec58c54cda64242d743e41d
 ARG SERVICE
 ARG VERSION=dev
 ARG REVISION=unknown
