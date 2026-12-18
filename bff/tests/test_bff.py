@@ -100,7 +100,7 @@ def test_how_it_works_page_is_served(client):
     assert "How it works" in response.text
 
 
-@pytest.mark.parametrize("path", ["/", "/how"])
+@pytest.mark.parametrize("path", ["/", "/app.js", "/how"])
 def test_pages_are_checked_again_on_every_load(client, path):
     """So a normal reload after a deploy gets the new page, not the browser's old copy."""
     response = client.get(path)

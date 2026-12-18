@@ -1,0 +1,2 @@
+# A dependency with known HIGH vulnerabilities that have fixes, for the scan canary (README.md).
+urllib3==1.26.4

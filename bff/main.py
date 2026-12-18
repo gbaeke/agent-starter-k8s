@@ -155,6 +155,12 @@ async def index() -> FileResponse:
     return FileResponse(STATIC / "index.html", headers=PAGE_HEADERS)
 
 
+@app.get("/app.js", include_in_schema=False)
+async def app_script() -> FileResponse:
+    """The web UI's script, in its own file so that the security scans read it (make scan)."""
+    return FileResponse(STATIC / "app.js", headers=PAGE_HEADERS, media_type="text/javascript")
+
+
 @app.get("/how", include_in_schema=False)
 async def how_it_works() -> FileResponse:
     """The second page: how the agent, its services and its databases work together."""

@@ -1,0 +1,10 @@
+# A privileged pod for the scan canary (README.md). Never applied.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: canary
+spec:
+  containers:
+    - name: canary
+      image: busybox:1.37
+      securityContext: { privileged: true }

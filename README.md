@@ -20,7 +20,7 @@ browser ──HTTP+SSE──▶ weather-bff ──A2A (JSON-RPC + SSE)──▶ 
 
 | Component | Folder | What it does | State |
 |---|---|---|---|
-| Web UI | `bff/static/index.html` | chats, streamed Markdown, a step list (thinking, skill, tool call + args, tool result), approval cards | none |
+| Web UI | `bff/static/index.html`, `app.js` | chats, streamed Markdown, a step list (thinking, skill, tool call + args, tool result), approval cards | none |
 | How it works | `bff/static/how.html` (`/how`) | a second page with diagrams: components, one turn, task states, where state lives, cleanup | none |
 | BFF | `bff/` | serves the UI, maps a chat to an A2A `contextId`, turns A2A events into UI events, scopes chats to their owner | `weather_bff`: chats (with owner), messages, steps, approvals |
 | A2A wrapper | `agent/main.py`, `agent/executor.py` | Agent Card, JSON-RPC, progress as `WORKING` updates, approvals as `input-required` | `weather_agent`: `a2a_tasks` |
@@ -242,10 +242,21 @@ install besides Docker; the first run downloads the tools, Semgrep's rules and T
 
 | Scan | Tool | Fails on |
 |---|---|---|
-| Python and JavaScript code, Dockerfile | Semgrep (`p/python`, `p/security-audit`, `p/secrets`, `p/dockerfile`, `p/javascript`) | any finding |
+| Python and JavaScript code, Dockerfile | Semgrep (`p/python`, `p/security-audit`, `p/secrets`, `p/dockerfile`, `p/javascript`, `r/javascript.browser`) | any finding |
 | Kubernetes manifests, *rendered* with `kubectl kustomize` (the hardening is in patches) | Semgrep `p/kubernetes`, Trivy `config` | any Semgrep finding; Trivy HIGH or CRITICAL |
 | Dependencies (`uv.lock`) and secrets in the repo | Trivy `fs` | HIGH or CRITICAL; any secret |
 | The four images | Trivy `image` | HIGH or CRITICAL **with a fix available**; any secret |
+
+**First, a canary.** `scripts/scan-canary/` holds deliberately bad code and configuration (`shell=True`,
+`pickle`, `eval`, `innerHTML` with user input, a privileged pod, a vulnerable dependency). The scan fails unless
+each of those is found, so a scanner that silently checks nothing (no rules, no vulnerability database, a wrong
+path) can't pass. The canary found a gap at once: `p/javascript` has no rules for the browser DOM, hence
+`r/javascript.browser`. The other scans skip that folder.
+
+What the rules can't see: data flowing across files (Semgrep's free engine works one file at a time) and logic
+such as who may read which chat; that stays with tests and reviews. The web UI's script lives in
+`bff/static/app.js` rather than inline, so Semgrep reads it, and all HTML goes into the page through one helper,
+`html()`, whose callers use `escape()` or `md()` (DOMPurify).
 
 Every scan runs, then the command fails if one of them did. `make push` runs it first, so an image that fails
 never reaches the registry. It isn't part of `make check`: it is slower, needs built images and the network.

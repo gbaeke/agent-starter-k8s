@@ -2,6 +2,8 @@
 line-length = 120
 src = [".", "agent", "bff", "mcp-weather", "cli", "libs/common/src"]
 target-version = "py313"
+# Deliberately bad code that the security scan must find (scripts/scan.sh).
+extend-exclude = ["scripts/scan-canary"]
 
 [lint]
 select = ["E", "F", "W", "I", "B", "UP", "C90", "SIM", "RUF", "S", "PL", "BLE"]

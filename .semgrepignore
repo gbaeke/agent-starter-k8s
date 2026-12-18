@@ -7,3 +7,4 @@
 deploy/k8s/
 # Generated, git-ignored, with secrets.
 infra/generated.env
+scripts/scan-canary/

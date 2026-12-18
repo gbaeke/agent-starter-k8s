@@ -334,7 +334,7 @@ match across services. Generic repository or service base classes would add litt
 > ignored. Checked in the browser: a question in chat A, a switch to chat B, and the approval of A's card
 > while B was still answering all stayed in their own chat.
 
-[Open chat](../bff/static/index.html#L311-L322) · [Polling](../bff/static/index.html#L327-L339) · [Sending](../bff/static/index.html#L357-L383) · [Approval cards](../bff/static/index.html#L387-L405)
+[Open chat](../bff/static/app.js#L148-L161) · [Polling](../bff/static/app.js#L166-L180) · [Sending](../bff/static/app.js#L200-L230) · [Approval cards](../bff/static/app.js#L234-L253)
 
 The UI shares mutable `current` and `busy` variables across asynchronous callbacks. After navigation,
 a late approval can appear in the newly selected chat. Its button then sends the decision using

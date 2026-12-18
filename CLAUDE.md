@@ -24,7 +24,8 @@ make smoke
 
 - **Restart the agent after every deploy.** It reads its tools (and MCP Apps Views) once at start-up, and the
   rollout can start it before the new `weather-mcp`; it then keeps the old tool list.
-- **A normal reload of the web UI gets the new page**: `index.html` is sent with `Cache-Control: no-cache`. A tab
+- **A normal reload of the web UI gets the new page**: `index.html` and `app.js` are sent with
+  `Cache-Control: no-cache`. A tab
   that loaded the page before that header existed (before commit "Web UI: a normal reload gets the new page")
   needs one Ctrl+Shift+R.
 - Chats from the other branch stay, but show no card: each branch stores its cards under its own key.
