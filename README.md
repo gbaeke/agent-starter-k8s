@@ -266,6 +266,18 @@ Accepted findings go in `.trivyignore.yaml`, each with a reason and an expiry da
 sqlite and ncurses) are not shown: nothing can be done about them but a smaller base image. A distroless Python
 image is no better today (Debian's own Python 3.13.5, with its own unfixed HIGH findings).
 
+## CI and the main branch
+
+`main` takes changes only through pull requests, and a pull request merges only when these pass
+(`.github/workflows/`): **check** (`make check`), **scan** (`make scan`, canary included) and **CodeQL** for
+Python, JavaScript and the workflows. CodeQL follows data across files and functions, which `make scan`'s
+Semgrep does not. No approval is required (one maintainer), nobody can bypass the rules, and force pushes are
+blocked. Secret scanning with push protection refuses a commit that contains a key.
+
+`make smoke` isn't in CI: it needs a kind cluster and the Foundry model key, which pull requests from forks
+don't get. Run it locally before merging anything that is deployed. Dependabot opens weekly pull requests for
+the Python packages, the base image and the actions; CI decides whether they may merge.
+
 ## Kubernetes layout
 
 ```

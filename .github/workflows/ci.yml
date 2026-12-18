@@ -1,0 +1,34 @@
+# The same gates as on a laptop (CODING_RULES.md §10), on every pull request and on main.
+# main is protected: a pull request merges only when both jobs pass. make smoke is not here: it needs a
+# kind cluster and the Foundry model key, so it stays a local step before merging.
+name: ci
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with: { persist-credentials: false }
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
+        with: { version: "0.13.4" }  # the uv the Dockerfile uses
+      - run: make check
+
+  scan:
+    name: scan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with: { persist-credentials: false }
+      - run: make scan  # builds the images; Semgrep and Trivy run from their pinned Docker images
