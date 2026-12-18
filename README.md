@@ -1,8 +1,15 @@
-# Weather agent on Kubernetes
+# Agent starter on Kubernetes
 
 A reference implementation of an AI agent on Kubernetes: a **Deep Agents** (LangGraph) agent served over **A2A**,
-with one tool from a **stateless FastMCP** server, state in **PostgreSQL**, and a web UI behind a **BFF** that
-streams what the agent is doing. Runs on **kind** today; built to move to **AKS** with **ACR**.
+with tools from a **stateless FastMCP** server, state in **PostgreSQL**, and a web UI behind a **BFF** that
+streams what the agent is doing, with approvals for tool calls. Runs on **kind** today; built to move to **AKS**
+with **ACR**.
+
+**Weather is only the example.** The sample agent answers weather questions with one tool (`get_weather`, from
+Open-Meteo) because that needs no keys and is easy to follow. What the repo is about is everything around it:
+A2A, streaming progress, approvals, stateless replicas, checkpoints, retention, telemetry and deployment. The
+services are named `weather-*` after the example; to build your own agent, give it its own config, skills and
+MCP server (see [Adding another agent](#adding-another-agent)). The agent code doesn't change.
 
 ```
 browser ──HTTP+SSE──▶ weather-bff ──A2A (JSON-RPC + SSE)──▶ weather-agent ×2 ──MCP (HTTP)──▶ weather-mcp ×2 ──▶ Open-Meteo
@@ -17,8 +24,8 @@ browser ──HTTP+SSE──▶ weather-bff ──A2A (JSON-RPC + SSE)──▶ 
 | How it works | `bff/static/how.html` (`/how`) | a second page with diagrams: components, one turn, task states, where state lives, cleanup | none |
 | BFF | `bff/` | serves the UI, maps a chat to an A2A `contextId`, turns A2A events into UI events, scopes chats to their owner | `weather_bff`: chats (with owner), messages, steps, approvals |
 | A2A wrapper | `agent/main.py`, `agent/executor.py` | Agent Card, JSON-RPC, progress as `WORKING` updates, approvals as `input-required` | `weather_agent`: `a2a_tasks` |
-| Deep agent | `agent/agent.py`, `agent/agents/weather/` | model, system prompt, skill, MCP tools, approval for `get_weather`, checkpointer | `weather_agent`: LangGraph checkpoints |
-| MCP server | `mcp-weather/` | `get_weather(location, days)`: geocoding + forecast from Open-Meteo (free, no key) | none |
+| Deep agent | `agent/agent.py`, `agent/agents/weather/` | generic agent code; the example's config (prompt, skill, MCP URL, tools that need approval); checkpointer | `weather_agent`: LangGraph checkpoints |
+| MCP server (example) | `mcp-weather/` | `get_weather(location, days)`: geocoding + forecast from Open-Meteo (free, no key) | none |
 | Shared code | `libs/common/` | error model, input validation, settings, logging, A2A client (BFF + CLI) | — |
 | CLI | `cli/` | `chat.py`, `smoke.py`, `stress.py` against any A2A agent | — |
 
