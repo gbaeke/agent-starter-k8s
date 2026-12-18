@@ -1,6 +1,7 @@
 # The weather agent on AKS, through Azure AI Gateway
 
-Status: **built and verified** on 2026-12-18 (Sweden Central, Kubernetes 1.36.6). This document describes what
+Status: **built and verified** on 2026-12-18 (AKS side in West Europe, Foundry in Sweden Central, Kubernetes
+1.36.6). This document describes what
 runs, why it is built this way, how to bring it up and tear it down, what was verified, and the gaps that are
 still open. The README has the short version ("On AKS, through AI Gateway").
 
@@ -222,7 +223,7 @@ An Azure DNS label belongs to one public IP, so **each name needs its own Gatewa
 |---|---|---|
 | Manifest | `deploy/k8s/overlays/aks/mcp-ingress.yaml` | `deploy/k8s/overlays/aks/web-ingress.yaml` |
 | Namespace | `mcp-ingress` | `web-ingress` |
-| Name | `weather-mcp-<hash>.swedencentral.cloudapp.azure.com` | `weather-<hash>.swedencentral.cloudapp.azure.com` |
+| Name | `weather-mcp-<hash>.westeurope.cloudapp.azure.com` | `weather-<hash>.westeurope.cloudapp.azure.com` |
 | Listeners | `http` :80 (only cert-manager's challenge route may attach: `from: Same`), `https` :443 (routes only from namespace `weather`) | the same |
 | HTTPRoute | `weather/weather-mcp`: only path `/mcp` (exact), request timeout 120 s | `weather/weather-bff`: everything, no request timeout (answers stream over SSE) |
 | Certificate | `mcp-ingress/mcp-tls` | `web-ingress/web-tls` |
@@ -499,6 +500,7 @@ Kept so the next person doesn't hit them again.
 | Problem | Cause | Fix |
 |---|---|---|
 | `az aks create` failed: `InsufficientVCPUQuota … standardBasv2Family` | the subscription has 0 cores of quota for Basv2 in Sweden Central (10 for older B-series) | `Standard_B4ms`; check with `az vm list-usage -l <region>` |
+| `az aks create` failed: `AKSCapacityHeavyUsage` ("Creating a new cluster is unavailable at this time in region swedencentral") | Azure had no capacity for new AKS clusters in Sweden Central (rebuild on 2026-12-18) | the AKS side defaults to West Europe (`AKS_LOCATION`); Foundry stays in Sweden Central |
 | `scripts/aks-up.sh: line 49: r: command not found` | the script was edited while running; bash reads scripts as it goes | never edit a running script; the script is idempotent, so run it again |
 | Gateway answered `404 Resource not found` for `model: gpt-6-luna` | the CLI import registers models but creates no alias, and the gateway routes on aliases | create alias `weather-chat` (now in `aks-up.sh`) |
 | `make push` refused `…-dirty-…` | an untracked `.vscode/` folder counts as a change | pass `VERSION=<sha>`; don't delete other people's files |
@@ -510,7 +512,7 @@ Kept so the next person doesn't hit them again.
 
 ## Cost
 
-Rough, always on, Sweden Central; check the pricing calculator for current numbers.
+Rough, always on, West Europe; check the pricing calculator for current numbers.
 
 | Item | Note |
 |---|---|

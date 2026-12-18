@@ -10,7 +10,8 @@
 #   make push REGISTRY=myacr.azurecr.io   push clean, tagged images to ACR
 #   make azure-down               delete the Azure resource group (asks first)
 #
-#   make aks-up                   AKS + ACR + AI Gateway + cert-manager (scripts/aks-up.sh), after azure-up
+#   make aks-up                   AKS + ACR + AI Gateway + cert-manager (scripts/aks-up.sh), after azure-up;
+#                                 in West Europe (AKS_LOCATION=), Foundry stays in AZURE_LOCATION
 #   make aks-deploy               push the committed tree to ACR, deploy, register the MCP server in the gateway
 #   make smoke TARGET=aks         the same tests (and stress, chat, cleanup, logs, status) on AKS
 #   make aks-ui                   the web UI's URL (https, its own name; no sign-in yet: see web-ingress.yaml)
@@ -20,6 +21,8 @@ CLUSTER  ?= weather
 AZURE_RG ?= rg-agent-starter-k8s
 AZURE_LOCATION ?= swedencentral
 AKS_RG   ?= rg-agent-starter-aks
+# AKS, ACR and AI Gateway; Foundry stays in AZURE_LOCATION. Sweden Central had no AKS capacity on 2026-12-18.
+AKS_LOCATION ?= westeurope
 TARGET   ?= kind
 # On AKS the registry is the ACR that make aks-up created.
 ifeq ($(TARGET),aks)
@@ -142,7 +145,7 @@ kind-down:
 
 # --- AKS ----------------------------------------------------------------------------------------------
 aks-up:
-	scripts/aks-up.sh $(AKS_RG) $(AZURE_LOCATION) $(AZURE_RG)
+	scripts/aks-up.sh $(AKS_RG) $(AKS_LOCATION) $(AZURE_RG)
 
 # The agent reads its tools once at startup, and the gateway can only list them once the MCP server is
 # registered, which needs its certificate: so MCP and the ingress first, then the registration, then the agent.
