@@ -14,6 +14,7 @@ from pathlib import Path
 
 from deepagents import create_deep_agent
 from deepagents.backends import CompositeBackend, FilesystemBackend, StateBackend
+from fastmcp import Client as FastMCPClient
 from langchain.agents.middleware import wrap_tool_call
 from langchain.chat_models import init_chat_model
 from langchain_core._api import LangChainBetaWarning
@@ -22,6 +23,7 @@ from langgraph.errors import GraphBubbleUp
 from mcp.shared.exceptions import MCPError
 
 from common.errors import Unavailable, as_app_error
+from gateway import BearerAuth, EntraToken, strip_prefix
 
 warnings.filterwarnings("ignore", category=LangChainBetaWarning)  # langchain.mcp is in beta
 from langchain.mcp import MCPAdapter  # noqa: E402
@@ -36,7 +38,16 @@ MODEL_RETRIES = 1
 class ModelSettings:
     model: str
     base_url: str
-    api_key: str
+    api_key: str | None  # None: sign in with Entra (through AI Gateway)
+
+
+@dataclass(frozen=True)
+class Access:
+    """How the agent reaches the model and the MCP server: directly (kind) or through AI Gateway (AKS)."""
+
+    model: ModelSettings
+    token: EntraToken | None = None  # set when MODEL_API_KEY is not: Entra token for the gateway
+    tool_prefix: str = ""  # the gateway's namespace in front of every tool name, e.g. "weather_"
 
 
 @dataclass
@@ -85,20 +96,22 @@ async def guard_tool_calls(request, handler):
         return ToolMessage(content=error.user_message, tool_call_id=call["id"], name=call["name"], status="error")
 
 
-async def load_tools(mcp_url: str | None) -> list:
+async def load_tools(mcp_url: str | None, access: Access) -> list:
     """Tools discovered on the MCP server. Each call opens its own connection (stateless server)."""
     if not mcp_url:
         return []
-    async with MCPAdapter(mcp_url) as mcp:
-        return await mcp.list_tools()
+    auth = BearerAuth(access.token) if access.token else None
+    async with MCPAdapter(FastMCPClient(mcp_url, auth=auth)) as mcp:
+        return strip_prefix(await mcp.list_tools(), access.tool_prefix)
 
 
-async def build_agent(config: AgentConfig, model_settings: ModelSettings, checkpointer):
+async def build_agent(config: AgentConfig, access: Access, checkpointer):
     # Responses API in stateless mode: the history comes from the checkpointer, the provider stores nothing.
+    # Without a key, the SDK asks for a token before every request (the token is cached until near expiry).
     model = init_chat_model(
-        model_settings.model,
-        base_url=model_settings.base_url,
-        api_key=model_settings.api_key,
+        access.model.model,
+        base_url=access.model.base_url,
+        api_key=access.model.api_key or (access.token.get if access.token else None),
         timeout=MODEL_TIMEOUT_SECONDS,
         max_retries=MODEL_RETRIES,
         use_responses_api=True,
@@ -109,7 +122,7 @@ async def build_agent(config: AgentConfig, model_settings: ModelSettings, checkp
         name=config.name,
         model=model,
         system_prompt=config.system_prompt,
-        tools=await load_tools(config.mcp_url),
+        tools=await load_tools(config.mcp_url, access),
         # Skills: SKILL.md folders, read-only, shipped in the image; everything else the agent
         # writes stays in the agent state (and so in the checkpoint).
         skills=["/skills/"],

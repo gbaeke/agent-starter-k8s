@@ -2,8 +2,8 @@
 
 A reference implementation of an AI agent on Kubernetes: a **Deep Agents** (LangGraph) agent served over **A2A**,
 with tools from a **stateless FastMCP** server, state in **PostgreSQL**, and a web UI behind a **BFF** that
-streams what the agent is doing, with approvals for tool calls. Runs on **kind** today; built to move to **AKS**
-with **ACR**.
+streams what the agent is doing, with approvals for tool calls. Runs on **kind**, and on **AKS** with the model
+and the MCP tools behind **Azure AI Gateway** (see [On AKS, through AI Gateway](#on-aks-through-ai-gateway)).
 
 **Weather is only the example.** The sample agent answers weather questions with one tool (`get_weather`, from
 Open-Meteo) because that needs no keys and is easy to follow. What the repo is about is everything around it:
@@ -289,6 +289,9 @@ deploy/k8s/base/                    the same on every cluster
                                     hardening*.yaml for every Deployment and CronJob
 deploy/k8s/overlays/kind/           BFF as NodePort
   generated/                        written by scripts/kind-config.sh, git-ignored: secrets, model endpoint, image tags
+deploy/k8s/overlays/aks/            AI Gateway for model + tools, workload identity, MCP and web UI on TLS names,
+                                    network policies
+  generated/                        written by scripts/aks-config.sh, git-ignored: secrets, host names, identity, tags
 ```
 
 ## Azure resources
@@ -308,15 +311,50 @@ On kind there is no Azure identity, so the agent uses the account's API key (`MO
 Secret). On AKS this becomes workload identity, and local auth can be turned off. `make azure-down` deletes the
 resource group (it asks first).
 
-## Moving to AKS (not done yet)
+## On AKS, through AI Gateway
 
-Add `deploy/k8s/overlays/aks/` with the same base and:
-- images from ACR (`images:` with `newName: <acr>.azurecr.io/...`, the pushed tag) and AcrPull for the cluster;
-- PostgreSQL: Azure Database for PostgreSQL Flexible Server with its built-in PgBouncer (port 6432). Drop
-  `base/postgres` from that overlay and run the `db-setup` Job against the server;
-- secrets from Key Vault (CSI driver or External Secrets) instead of `generated/`, and workload identity;
-- the model through workload identity instead of the API key;
-- the BFF behind an Ingress or Gateway API with TLS and sign-in.
+A second target next to kind, kept cheap: one node, PostgreSQL still in the cluster, secrets generated like on
+kind. What differs is the path to the model and the tools:
+
+```
+browser ─HTTPS─▶ web-ingress ─▶ weather-bff ─A2A─▶ weather-agent ─Entra token─▶ AI Gateway ─MI─▶ Foundry: gpt-6-luna
+                 (Gateway API,                                                       │
+                  Let's Encrypt)                                                     └─X-Api-Key─▶ mcp-ingress ─▶ weather-mcp ─▶ Open-Meteo
+```
+
+- **AI Gateway** is the dedicated product (`Microsoft.ApiManagement/aigateways`, `az aigateway`), not an API
+  Management tier. It holds the Foundry deployments as models (it calls Foundry with its own managed identity) and
+  the MCP server as tool server `weather`. The agent calls `https://<gateway>/default/models/openai/v1` (Responses
+  API) and `https://<gateway>/default/toolservers/weather/mcp`, with an Entra token from **workload identity**
+  (role *AI Gateway User*). The agent has no model key and no MCP key.
+- The gateway publishes tools as `<namespace>_<tool>` (`weather_get_weather`). The agent takes the prefix off
+  (`MCP_TOOL_PREFIX`), so its config, approvals and the UI keep `get_weather`; calls still go out under the
+  gateway's name (`agent/gateway.py`).
+- **The MCP server is public, on a TLS name, because the gateway runs outside the cluster.** Gateway API
+  (application routing add-on, `approuting-istio`) with an Azure DNS label on its public IP
+  (`<label>.<region>.cloudapp.azure.com`, no DNS zone needed) and a Let's Encrypt certificate from cert-manager
+  (HTTP-01). The gateway's outbound IPs aren't published, so the server can't allow it by address: instead it
+  refuses every request without the key that only the gateway holds (`MCP_API_KEY`, `mcp-weather/access.py`).
+- **The web UI** has its own Gateway and name, the same way. It has no sign-in (see [Whose chats](#whose-chats)):
+  anyone with the URL can chat and spend tokens. Fine for a short-lived demo, not for more.
+- **Network policies** (Cilium; FQDN rules need Advanced Container Networking Services, a paid add-on):
+  `deploy/k8s/overlays/aks/network-policies.yaml`. The BFF reaches only the agent (plus its database and
+  telemetry); the agent only PgBouncer, the AI Gateway host and Entra ID; the MCP server only Open-Meteo, and only
+  the ingress reaches it.
+- **Not enforced**: Foundry still accepts its API key (kind uses it), so a client holding the key can call the
+  model directly. Nothing in the cluster has that key.
+
+```sh
+make azure-up                 # once: Foundry + Application Insights (as for kind)
+make aks-up                   # AKS (Free tier, 1× Standard_B4ms, Cilium + ACNS), ACR, AI Gateway, cert-manager
+git commit ...                # make push refuses a dirty tree: a tag names a commit
+make aks-deploy               # push to ACR, deploy, wait for the certificates, register the MCP server, restart agent
+make smoke TARGET=aks         # the same end-to-end test; stress, chat, cleanup, logs, status take TARGET=aks too
+make aks-ui                   # the web UI's URL
+make aks-down                 # delete rg-agent-starter-aks (asks first)
+```
+
+The fuller plan (Flexible Server, Key Vault, more nodes) is in [docs/AKS.md](docs/AKS.md).
 
 ## Adding another agent
 
@@ -342,6 +380,6 @@ The explainer doc compares them in its appendices A and B. To run one, check out
 
 ## Not done yet
 
-See [docs/TODO.md](docs/TODO.md): a second agent over A2A, evaluation in Foundry, AKS, NetworkPolicies and a few
-observability items. Authentication and authorization are out of scope for this example; the approach is in
+See [docs/TODO.md](docs/TODO.md): a second agent over A2A, evaluation in Foundry, the rest of the AKS plan and a
+few observability items. Authentication and authorization are out of scope for this example; the approach is in
 [docs/AUTH.md](docs/AUTH.md).

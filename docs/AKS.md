@@ -1,6 +1,9 @@
 # Plan: deploying to AKS
 
-Status: **plan for review, nothing built yet.** Azure facts were checked against Microsoft Learn on 2026-12-03 and
+Status: **a cheap first version is built** (README, "On AKS, through AI Gateway"): one node, PostgreSQL still in
+the cluster, generated secrets, and the model and MCP tools through Azure AI Gateway with workload identity. It
+differs from the plan below in those points; the rest of this plan (Flexible Server, Key Vault, more nodes) is
+still to do. Original status: plan for review. Azure facts were checked against Microsoft Learn on 2026-12-03 and
 the repository on 2026-12-16; items marked *verify* still need a test on a real cluster.
 
 ## Goal
