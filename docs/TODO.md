@@ -14,7 +14,7 @@ in the plan they belong to.
 
 ## AKS
 
-A cheap first version runs (README, "On AKS, through AI Gateway"). Still to do from [AKS.md](AKS.md):
+A cheap first version runs; see [AKS.md](AKS.md), including its Next steps:
 Flexible Server, Key Vault, more nodes, and sign-in for the public web UI.
 
 - **Answer its open questions**: region and DNS name; public internet or internal only; budget for General
