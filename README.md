@@ -353,7 +353,8 @@ browser ─HTTPS─▶ web-ingress ─▶ weather-bff ─A2A─▶ weather-agent
 
 ```sh
 make azure-up                 # once: Foundry + Application Insights (as for kind)
-make aks-up                   # AKS (Free tier, 1× Standard_B4ms, Cilium + ACNS), ACR, AI Gateway, cert-manager
+make aks-up                   # AKS (Free tier, 1× Standard_B4ms, Cilium + ACNS), ACR, AI Gateway, cert-manager;
+                              # West Europe (AKS_LOCATION=), while Foundry stays in Sweden Central
 git commit ...                # make push refuses a dirty tree: a tag names a commit
 make aks-deploy               # push to ACR, deploy, wait for the certificates, register the MCP server, restart agent
 make smoke TARGET=aks         # the same end-to-end test; stress, chat, cleanup, logs, status take TARGET=aks too
