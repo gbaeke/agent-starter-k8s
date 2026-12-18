@@ -86,6 +86,7 @@ open http://localhost:8346      # the chat; http://localhost:8346/how explains h
 | Command | Does |
 |---|---|
 | `make check` | ruff (lint + format), pyright, pytest for every package (`scripts/check.sh`) |
+| `make scan` | build the images, then Semgrep and Trivy on code, dependencies, manifests and images (`scripts/scan.sh`) |
 | `make up` / `make deploy` | everything / only (re)apply manifests |
 | `make smoke`, `make stress CONCURRENCY=5 CONVERSATIONS=10`, `make chat` | tests and a terminal chat, run as pods in the cluster |
 | `make cleanup [DRY_RUN=true] [RETENTION_DAYS=n] [PENDING_RETENTION_DAYS=n]` | run the nightly cleanup jobs now and show their logs |
@@ -223,7 +224,8 @@ Freed space is reused by PostgreSQL's autovacuum, but not given back to the disk
 
 ## Images and tags
 
-One `Dockerfile` (multi-stage, non-root, `uv sync --frozen`) builds `weather-agent`, `weather-mcp`, `weather-bff`
+One `Dockerfile` (multi-stage, non-root, `uv sync --frozen`, base pinned by digest, Debian's security fixes
+applied, no pip in the final image) builds `weather-agent`, `weather-mcp`, `weather-bff`
 and `weather-cli`. `scripts/version.sh` picks the tag: the release tag (`v1.2.0`) on a clean tagged commit, the
 short SHA on a clean commit, `<sha>-dirty-<hash>` with uncommitted changes. `make push` refuses dirty tags, and
 nothing uses `latest`. Images carry OCI labels for version and revision, and the agent shows its version in the
@@ -232,6 +234,26 @@ Agent Card.
 ```sh
 git tag v0.1.0 && make push REGISTRY=myacr.azurecr.io     # runs az acr login, builds, pushes 4 images
 ```
+
+## Security scans
+
+`make scan` builds the images of the current tree and runs, each from its pinned Docker image (nothing to
+install besides Docker; the first run downloads the tools, Semgrep's rules and Trivy's vulnerability database):
+
+| Scan | Tool | Fails on |
+|---|---|---|
+| Python and JavaScript code, Dockerfile | Semgrep (`p/python`, `p/security-audit`, `p/secrets`, `p/dockerfile`, `p/javascript`) | any finding |
+| Kubernetes manifests, *rendered* with `kubectl kustomize` (the hardening is in patches) | Semgrep `p/kubernetes`, Trivy `config` | any Semgrep finding; Trivy HIGH or CRITICAL |
+| Dependencies (`uv.lock`) and secrets in the repo | Trivy `fs` | HIGH or CRITICAL; any secret |
+| The four images | Trivy `image` | HIGH or CRITICAL **with a fix available**; any secret |
+
+Every scan runs, then the command fails if one of them did. `make push` runs it first, so an image that fails
+never reaches the registry. It isn't part of `make check`: it is slower, needs built images and the network.
+
+Accepted findings go in `.trivyignore.yaml`, each with a reason and an expiry date; paths Semgrep skips are in
+`.semgrepignore`. Vulnerabilities without a fix (today about 49 HIGH, in Debian packages such as util-linux,
+sqlite and ncurses) are not shown: nothing can be done about them but a smaller base image. A distroless Python
+image is no better today (Debian's own Python 3.13.5, with its own unfixed HIGH findings).
 
 ## Kubernetes layout
 

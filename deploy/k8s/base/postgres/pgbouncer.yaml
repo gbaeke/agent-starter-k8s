@@ -47,7 +47,7 @@ spec:
     metadata:
       labels: { app: pgbouncer }
     spec:
-      securityContext: { runAsUser: 70, runAsGroup: 70, runAsNonRoot: true }
+      securityContext: { runAsUser: 70, runAsGroup: 70, runAsNonRoot: true, seccompProfile: { type: RuntimeDefault } }
       containers:
         - name: pgbouncer
           image: edoburu/pgbouncer:v1.26.1-p0

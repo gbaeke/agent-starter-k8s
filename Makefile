@@ -3,6 +3,7 @@
 #   make azure-up                 Foundry account + project + model, Application Insights (infra/main.bicep)
 #   make foundry-register         register the agent in the Foundry project as an external agent (traces)
 #   make check                    lint, types, tests
+#   make scan                     build the images, then Semgrep and Trivy on code, manifests and images
 #   make up                       kind cluster + build + load + deploy (the whole loop)
 #   make smoke                    end-to-end test inside the cluster
 #   make cleanup [DRY_RUN=true] [RETENTION_DAYS=n] [PENDING_RETENTION_DAYS=n]   run the nightly cleanup now
@@ -28,7 +29,7 @@ DEPLOYED_CLI = $(shell $(KUBECTL) get deploy weather-agent -n weather \
   -o jsonpath='{.spec.template.spec.containers[0].image}' 2>/dev/null | sed 's|/weather-agent:|/weather-cli:|')
 IMAGES   := $(foreach s,$(SERVICES),$(REGISTRY)/$(word 2,$(subst :, ,$(s))):$(VERSION))
 
-.PHONY: help azure-up azure-down foundry-register check version build kind-up kind-load deploy up require-deploy cleanup smoke stress chat logs status push kind-down
+.PHONY: help azure-up azure-down foundry-register check scan version build kind-up kind-load deploy up require-deploy cleanup smoke stress chat logs status push kind-down
 
 help:
 	@grep -E '^#   make' Makefile | sed 's/^#   //'
@@ -51,6 +52,10 @@ foundry-register:
 
 check:
 	scripts/check.sh
+
+# Security scans of the current tree and its images (scripts/scan.sh says what fails).
+scan: build
+	scripts/scan.sh $(IMAGES)
 
 version:
 	@echo $(VERSION)
@@ -109,12 +114,13 @@ status:
 	$(KUBECTL) get pods -n postgres -o wide
 	$(KUBECTL) get pods -n weather -o wide
 
-# Push to a container registry (e.g. ACR). Refuses dirty trees: a pushed tag must name a commit.
+# Push to a container registry (e.g. ACR). Refuses dirty trees: a pushed tag must name a commit,
+# and images that fail the security scans.
 push:
 	@case "$(VERSION)" in *dirty*) echo "Refusing to push $(VERSION): commit first."; exit 1;; esac
 	@[ "$(REGISTRY)" != local ] || { echo "Set REGISTRY, e.g. make push REGISTRY=myacr.azurecr.io"; exit 1; }
 	@case "$(REGISTRY)" in *.azurecr.io) az acr login --name $(REGISTRY:.azurecr.io=);; esac
-	$(MAKE) build REGISTRY=$(REGISTRY) VERSION=$(VERSION)
+	$(MAKE) scan REGISTRY=$(REGISTRY) VERSION=$(VERSION)
 	@for image in $(IMAGES); do docker push $$image || exit 1; done
 
 kind-down:

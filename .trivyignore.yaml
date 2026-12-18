@@ -1,0 +1,13 @@
+# Findings make scan accepts. Each one says why, and expires so that it is looked at again.
+misconfigurations:
+  - id: KSV-0109
+    statement: >-
+      ConfigMap db-setup holds the setup script, which reads passwords from the environment (Secret
+      postgres-credentials); the word "password" in the script triggers the check, there is no secret in it.
+    expired_at: 2027-12-31
+secrets:
+  - id: gcp-service-account
+    paths: ["**/site-packages/anthropic/**"]
+    statement: >-
+      Example values in the anthropic SDK's docstrings and type hints (managed agents), not credentials.
+    expired_at: 2027-12-31

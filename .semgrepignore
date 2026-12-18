@@ -1,0 +1,9 @@
+# Paths Semgrep skips (scripts/scan.sh). This file replaces Semgrep's default list, so it repeats what matters.
+.git/
+**/.venv/
+**/__pycache__/
+.build/
+# Scanned rendered instead (kubectl kustomize), with the hardening patches applied.
+deploy/k8s/
+# Generated, git-ignored, with secrets.
+infra/generated.env

@@ -35,7 +35,7 @@ spec:
   template:
     spec:
       restartPolicy: OnFailure
-      securityContext: { runAsUser: 999, runAsGroup: 999, runAsNonRoot: true }
+      securityContext: { runAsUser: 999, runAsGroup: 999, runAsNonRoot: true, seccompProfile: { type: RuntimeDefault } }
       containers:
         - name: setup
           image: postgres:18
