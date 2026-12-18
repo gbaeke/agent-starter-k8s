@@ -354,6 +354,9 @@ make aks-ui                   # the web UI's URL
 make aks-down                 # delete rg-agent-starter-aks (asks first)
 ```
 
+Cost: the fixed part is the one node, ACNS on it, two public IPs and ACR Basic. AI Gateway's first 10,000
+requests are free (a turn is a few gateway calls); model tokens are billed by Foundry as on kind.
+
 The fuller plan (Flexible Server, Key Vault, more nodes) is in [docs/AKS.md](docs/AKS.md).
 
 ## Adding another agent

@@ -50,6 +50,7 @@ spec:
     - toFQDNs:
         - matchPattern: "*.in.applicationinsights.azure.com"
         - matchPattern: "*.livediagnostics.monitor.azure.com"
+        - matchName: dc.services.visualstudio.com   # the exporter's own usage statistics (statsbeat)
       toPorts: [{ ports: [{ port: "443", protocol: TCP }] }]
 ---
 apiVersion: cilium.io/v2
