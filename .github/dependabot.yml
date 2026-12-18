@@ -10,6 +10,11 @@ updates:
   - package-ecosystem: docker  # the Dockerfile's base image digest and uv
     directory: "/"
     schedule: { interval: weekly }
+    ignore:
+      # Follow new digests of python:3.13-slim (rebuilds with security fixes), not new Python versions:
+      # the uv.lock files, pyproject.toml and ruff.toml all target 3.13, so that upgrade is planned on its own.
+      - dependency-name: python
+        versions: [">=3.14"]
   - package-ecosystem: github-actions
     directory: "/"
     schedule: { interval: weekly }
