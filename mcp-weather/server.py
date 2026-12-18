@@ -71,7 +71,7 @@ def main() -> None:
     # Set on AKS, where the endpoint is public and only the AI Gateway may call it (see access.py).
     api_key = os.environ.get("MCP_API_KEY", "").strip()
     middleware = [Middleware(RequireApiKey, api_key=api_key)] if api_key else []
-    log.info("starting api_key_required=%s", bool(api_key))
+    log.info("starting gateway_only=%s", bool(api_key))
     # Before the HTTP client exists, so calls to Open-Meteo are traced. FastMCP opens a span per request and
     # takes the caller's trace from the MCP request's _meta, so tool calls join the agent's trace.
     setup_telemetry("weather-mcp", env_str("APP_VERSION", "dev"), load_settings(TelemetrySettings.from_env))

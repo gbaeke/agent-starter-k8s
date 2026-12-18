@@ -37,7 +37,7 @@ class EntraToken:
         async with self._lock:
             if self._token is None or self._token.expires_on - REFRESH_MARGIN_SECONDS < time.time():
                 self._token = await self._credential.get_token(self.scope)
-                log.info("token acquired scope=%s expires_on=%s", self.scope, self._token.expires_on)
+                log.info("entra sign-in scope=%s valid_until=%s", self.scope, self._token.expires_on)
             return self._token.token
 
     async def close(self) -> None:
