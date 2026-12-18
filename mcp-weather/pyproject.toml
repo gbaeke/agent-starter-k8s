@@ -3,7 +3,7 @@ name = "mcp-weather"
 version = "0.1.0"
 description = "Stateless MCP server with one tool: get_weather (Open-Meteo)"
 requires-python = ">=3.13"
-dependencies = ["fastmcp==4.2.9", "httpx==0.29.0", "common[telemetry]"]
+dependencies = ["fastmcp==4.2.10", "httpx==0.29.0", "common[telemetry]"]
 
 [tool.uv]
 package = false

@@ -6,8 +6,8 @@ requires-python = ">=3.13"
 dependencies = [
     "deepagents==0.7.42",
     "langchain[mcp]==1.5.2",            # includes the built-in MCP adapter (langchain.mcp, beta)
-    "fastmcp==4.2.9",                   # the MCP client under langchain.mcp; built here to give it auth
-    "httpx2==2.16.2",                   # fastmcp's HTTP client: the auth hook for gateway tokens
+    "fastmcp==4.2.10",                   # the MCP client under langchain.mcp; built here to give it auth
+    "httpx2==2.18.1",                   # fastmcp's HTTP client: the auth hook for gateway tokens
     "azure-identity==1.27.1",           # workload identity: Entra tokens for AI Gateway (AKS)
     "langchain-openai==1.8.10",
     "langgraph==1.2.24",
